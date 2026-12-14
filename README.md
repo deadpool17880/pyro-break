@@ -22,7 +22,7 @@ uv sync
 # Optional: re-train Maskable PPO weights
 .venv/bin/python -m backend.rl_train
 # Start FastAPI server (port 8000)
-.venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8000
+.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
 ### 2. Frontend Development / Production Build (React + Vite + Leaflet)

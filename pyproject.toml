@@ -2,7 +2,7 @@
 name = "pyrobreak-rl"
 version = "0.1.0"
 description = "PyroBreak RL (Mission 01: The Fireline) — Real-time Nilgiris wildfire simulation, Maskable PPO + evolutionary containment line optimizer, and live tactical map dashboard."
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26,<2.3",
     "scipy>=1.13",

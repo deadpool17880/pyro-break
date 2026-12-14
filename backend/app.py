@@ -1,195 +1,27 @@
-"""FastAPI server for PyroBreak RL: offline XYZ tiles, real Nilgiris sectors, NetworkX routes, and RL weights."""
+"""Compatibility re-export of root FastAPI `app` for `backend.app:app` runners."""
 
-from __future__ import annotations
-
-import io
-import json
-from pathlib import Path
-from typing import Any
-
-import numpy as np
-from fastapi import FastAPI, Query, Response
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from PIL import Image
-from pydantic import BaseModel
-
-from backend.fire_engine import simulate_fire
-from backend.nilgiris_data import (
-    CURATED_SECTORS,
-    DATA_DIR,
-    DISPATCH_HUBS,
-    GRID_SIZE,
-    compute_dispatch_and_evacuation,
-    extract_sector,
-    get_store,
-)
-from backend.optimizer import get_ppo_model, optimize_containment
-from backend.rl_train import WEIGHTS_PATH
-from backend.tile_renderer import render_topographic_tile
-
-TILES_DIR = DATA_DIR / "tiles"
-FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-
-app = FastAPI(title="PyroBreak RL — Mission 01: The Fireline", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+from main import (
+    OptimizeRequest,
+    RouteRequest,
+    _warmup,
+    app,
+    bootstrap,
+    compute_routes,
+    get_sector,
+    get_tile,
+    health,
+    run_optimize,
 )
 
-
-class RouteRequest(BaseModel):
-    sector_bounds: dict[str, float]
-    ignition_rc: list[int]
-    barrier_cells: list[list[int]]
-    burned_at: list[float] | None = None
-
-
-class OptimizeRequest(BaseModel):
-    center_lat: float
-    center_lon: float
-    sector_id: str | None = None
-    ignition_rc: list[int]
-    ignition_points: list[list[int]] | None = None
-    wind_speed_kmh: float = 28.0
-    wind_from_deg: float = 225.0
-    temperature_c: float = 28.0
-    rel_humidity_pct: float = 36.0
-    dryness_mult: float = 1.0
-    slope_mult: float = 1.0
-    spotting_mult: float = 1.0
-    n_trucks: int = 3
-    lead_time_min: float = 18.0
-    action_mode: str = "auto"
-
-
-def _synthesize_fallback_tile(z: int, x: int, y: int) -> bytes:
-    """Crop-upscale from cached parent zoom tile (e.g. z12 -> z13/z14) or return muted terrain tile."""
-    cur_z, cur_x, cur_y = z, x, y
-    steps = 0
-    while cur_z > 10 and steps < 4:
-        cur_z -= 1
-        cur_x //= 2
-        cur_y //= 2
-        steps += 1
-        parent_path = TILES_DIR / str(cur_z) / str(cur_x) / f"{cur_y}.png"
-        if parent_path.exists():
-            img = Image.open(parent_path).convert("RGB")
-            scale = 2**steps
-            sub_size = 256 // scale
-            ox = (x % scale) * sub_size
-            oy = (y % scale) * sub_size
-            crop = img.crop((ox, oy, ox + sub_size, oy + sub_size)).resize((256, 256), Image.Resampling.BILINEAR)
-            buf = io.BytesIO()
-            crop.save(buf, format="PNG")
-            return buf.getvalue()
-
-    blank = Image.new("RGB", (256, 256), (17, 24, 39))
-    buf = io.BytesIO()
-    blank.save(buf, format="PNG")
-    return buf.getvalue()
-
-
-@app.on_event("startup")
-def _warmup() -> None:
-    get_store()
-    get_ppo_model()
-
-
-@app.get("/api/health")
-def health() -> dict[str, Any]:
-    _, meta = get_ppo_model()
-    return {"status": "ok", "ppo_ready": bool(meta), "ppo_metrics": meta}
-
-
-@app.get("/tiles/{z}/{x}/{y}.png")
-def get_tile(z: int, x: int, y: int) -> Response:
-    if 9 <= z <= 17:
-        return Response(content=render_topographic_tile(z, x, y), media_type="image/png")
-    return Response(content=_synthesize_fallback_tile(z, x, y), media_type="image/png")
-
-
-@app.get("/api/bootstrap")
-def bootstrap() -> dict[str, Any]:
-    store = get_store()
-    default_sec = CURATED_SECTORS[0]
-    sector_data = extract_sector(default_sec["center_lat"], default_sec["center_lon"], default_sec["id"])
-    ppo_weights = json.loads(WEIGHTS_PATH.read_text()) if WEIGHTS_PATH.exists() else None
-
-    major_settlements = [
-        s
-        for s in store.settlements
-        if s.get("place") in ("town", "city")
-        or any(
-            k in s["name"].lower()
-            for k in ("masinagudi", "theppakadu", "mudumalai", "gudalur", "coonoor", "ooty", "udhagamandalam", "kotagiri", "pykara")
-        )
-    ]
-
-    return {
-        "nilgiris_bounds": store.bounds,
-        "sectors": CURATED_SECTORS,
-        "dispatch_hubs": DISPATCH_HUBS,
-        "peaks": store.peaks[:30],
-        "settlements": major_settlements[:40],
-        "default_sector": sector_data,
-        "ppo_weights": ppo_weights,
-    }
-
-
-@app.get("/api/sector")
-def get_sector(
-    lat: float = Query(..., ge=-82.0, le=82.0),
-    lon: float = Query(..., ge=-180.0, le=180.0),
-    sector_id: str | None = Query(None),
-) -> dict[str, Any]:
-    return extract_sector(lat, lon, sector_id)
-
-
-@app.post("/api/routes")
-def compute_routes(req: RouteRequest) -> dict[str, Any]:
-    burned_grid = None
-    if req.burned_at and len(req.burned_at) == GRID_SIZE * GRID_SIZE:
-        burned_grid = np.array(req.burned_at, dtype=np.float32).reshape(GRID_SIZE, GRID_SIZE)
-    ign = (int(req.ignition_rc[0]), int(req.ignition_rc[1]))
-    bar_cells = [(int(r), int(c)) for r, c in req.barrier_cells]
-    return compute_dispatch_and_evacuation(req.sector_bounds, ign, bar_cells, burned_grid)
-
-
-@app.post("/api/optimize")
-def run_optimize(req: OptimizeRequest) -> dict[str, Any]:
-    sec = extract_sector(req.center_lat, req.center_lon, req.sector_id)
-    ign = (
-        max(0, min(GRID_SIZE - 1, int(req.ignition_rc[0]))),
-        max(0, min(GRID_SIZE - 1, int(req.ignition_rc[1]))),
-    )
-    ign_pts = (
-        [(max(0, min(GRID_SIZE - 1, int(p[0]))), max(0, min(GRID_SIZE - 1, int(p[1])))) for p in req.ignition_points]
-        if req.ignition_points
-        else [ign]
-    )
-    opt = optimize_containment(
-        sec,
-        ign,
-        req.wind_speed_kmh,
-        req.wind_from_deg,
-        req.rel_humidity_pct,
-        req.n_trucks,
-        req.lead_time_min,
-        req.action_mode,
-        ignition_points=ign_pts,
-        temperature_c=req.temperature_c,
-        dryness_mult=req.dryness_mult,
-        slope_mult=req.slope_mult,
-        spotting_mult=req.spotting_mult,
-    )
-    burned_grid = np.array(opt["contained_burned_at"], dtype=np.float32).reshape(GRID_SIZE, GRID_SIZE)
-    bar_cells = [cell for seg in opt["segments"] for cell in seg["cells"]]
-    routes = compute_dispatch_and_evacuation(sec["bounds"], ign, bar_cells, burned_grid)
-    return {**opt, "routes": routes}
-
-
-if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+__all__ = [
+    "OptimizeRequest",
+    "RouteRequest",
+    "_warmup",
+    "app",
+    "bootstrap",
+    "compute_routes",
+    "get_sector",
+    "get_tile",
+    "health",
+    "run_optimize",
+]
