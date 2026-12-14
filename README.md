@@ -19,7 +19,8 @@ Interactive, physics-informed wildfire tactical containment optimizer powered by
 ### 1. Backend & RL Weights (Python + `uv`)
 ```bash
 uv sync
-# Optional: re-train Maskable PPO weights
+# Optional: re-train Maskable PPO weights (requires torch & scipy train extra)
+uv sync --extra train
 .venv/bin/python -m backend.rl_train
 # Start FastAPI server (port 8000)
 .venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000

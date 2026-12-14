@@ -1,0 +1,16 @@
+.git/
+.venv/
+__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/src/
+frontend/package.json
+frontend/package-lock.json
+frontend/tsconfig.json
+frontend/tsconfig.tsbuildinfo
+frontend/vite.config.ts
+frontend/index.html
+data/nilgiris/tiles/
+data/nilgiris/dem/terrarium_*.png
+backend/rl_train.py
+*.log

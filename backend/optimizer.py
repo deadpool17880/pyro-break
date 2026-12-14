@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import math
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
-import torch
 
 from backend.fire_engine import (
     ACTION_BACKBURN,
@@ -22,29 +22,42 @@ from backend.fire_engine import (
 )
 from backend.fire_env import MACRO_DIM, build_state_tensor, compute_macro_action_mask
 from backend.nilgiris_data import CELL_AREA_HA, GRID_SIZE, PIXEL_M
-from backend.rl_train import WEIGHTS_PATH, FirelineMaskablePPO
 
-_LOADED_MODEL: FirelineMaskablePPO | None = None
+WEIGHTS_PATH = Path(__file__).resolve().parent / "weights" / "maskable_ppo.json"
+
+_LOADED_LAYERS: dict[str, np.ndarray] | None = None
 _LOADED_META: dict[str, Any] = {}
 
 TRUCK_CAPACITY_UNITS = 6.2  # ~6 Firebreak cells (460m) or ~9 Wetline cells (680m) per truck crew
 
 
-def get_ppo_model() -> tuple[FirelineMaskablePPO | None, dict[str, Any]]:
-    """Lazy-load trained PyTorch Maskable PPO weights from disk."""
-    global _LOADED_MODEL, _LOADED_META
-    if _LOADED_MODEL is not None:
-        return _LOADED_MODEL, _LOADED_META
+def get_ppo_model() -> tuple[dict[str, np.ndarray] | None, dict[str, Any]]:
+    """Lazy-load trained Maskable PPO weights JSON into NumPy arrays (zero PyTorch runtime dep)."""
+    global _LOADED_LAYERS, _LOADED_META
+    if _LOADED_LAYERS is not None:
+        return _LOADED_LAYERS, _LOADED_META
     if not WEIGHTS_PATH.exists():
         return None, {}
     payload = json.loads(WEIGHTS_PATH.read_text())
-    model = FirelineMaskablePPO(in_channels=int(payload.get("in_channels", 10)))
-    sd = {k: torch.tensor(v, dtype=torch.float32) for k, v in payload["layers"].items()}
-    model.load_state_dict(sd)
-    model.eval()
-    _LOADED_MODEL = model
+    _LOADED_LAYERS = {k: np.asarray(v, dtype=np.float32) for k, v in payload["layers"].items()}
     _LOADED_META = payload.get("training_metrics", {})
-    return _LOADED_MODEL, _LOADED_META
+    return _LOADED_LAYERS, _LOADED_META
+
+
+def _conv2d_relu(x: np.ndarray, weight: np.ndarray, bias: np.ndarray, dilation: int = 1) -> np.ndarray:
+    """Fast pure-NumPy 3x3 Conv2d with symmetric dilation padding + ReLU."""
+    c_in, h, w = x.shape
+    c_out = weight.shape[0]
+    pad = dilation
+    xp = np.pad(x, ((0, 0), (pad, pad), (pad, pad)), mode="constant")
+    out = np.broadcast_to(bias[:, None, None], (c_out, h, w)).copy()
+    for kr in range(3):
+        r0 = kr * dilation
+        for kc in range(3):
+            c0 = kc * dilation
+            patch = xp[:, r0 : r0 + h, c0 : c0 + w].reshape(c_in, h * w)
+            out += (weight[:, :, kr, kc] @ patch).reshape(c_out, h, w)
+    return np.maximum(0.0, out, out=out)
 
 
 def infer_ppo_priors(
@@ -56,12 +69,12 @@ def infer_ppo_priors(
     rel_humidity_pct: float,
     base_lead_time_min: float,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Run 1 fast forward pass of Maskable PPO -> (56x56 policy heatmap, 3x14x14 type prefs, value)."""
-    model, _ = get_ppo_model()
+    """Run 1 fast pure-NumPy forward pass of Maskable PPO -> (56x56 policy heatmap, 3x14x14 type prefs, value)."""
+    layers, _ = get_ppo_model()
     empty_bar = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
     mask, _ = compute_macro_action_mask(sec_arrays, baseline_burned_at, empty_bar, base_lead_time_min)
 
-    if model is None:
+    if layers is None:
         heat = np.where((baseline_burned_at >= base_lead_time_min) & (baseline_burned_at <= 60.0), 0.7, 0.05)
         tprefs = np.full((3, MACRO_DIM, MACRO_DIM), 1.0 / 3.0, dtype=np.float32)
         return heat.astype(np.float32), tprefs, 0.5
@@ -75,13 +88,37 @@ def infer_ppo_priors(
         wind_speed_kmh,
         rel_humidity_pct,
     )
-    with torch.no_grad():
-        tx = torch.from_numpy(obs).unsqueeze(0)
-        tm = torch.from_numpy(mask.astype(np.float32)).unsqueeze(0)
-        a_logits, t_logits, val = model(tx, tm)
-        a_probs = torch.softmax(a_logits[0], dim=0).view(MACRO_DIM, MACRO_DIM).numpy()
-        t_probs = torch.softmax(t_logits[0], dim=0).numpy()
-        val_scalar = float(val[0].item())
+
+    h1 = _conv2d_relu(obs, layers["conv1.weight"], layers["conv1.bias"], dilation=1)
+    h2 = _conv2d_relu(h1, layers["conv2.weight"], layers["conv2.bias"], dilation=2)
+    h3 = _conv2d_relu(h2, layers["conv3.weight"], layers["conv3.bias"], dilation=1)
+
+    # AvgPool2d(kernel_size=4, stride=4) -> (12, 14, 14)
+    hm = h3.reshape(h3.shape[0], MACRO_DIM, 4, MACRO_DIM, 4).mean(axis=(2, 4))
+    hm_flat = hm.reshape(h3.shape[0], MACRO_DIM * MACRO_DIM)
+
+    aw = layers["anchor_head.weight"][0, :, 0, 0]  # (12,)
+    ab = float(layers["anchor_head.bias"][0])
+    raw_anchor = (aw @ hm_flat) + ab
+    flat_mask = mask.reshape(-1)
+    masked_anchor = np.where(flat_mask, raw_anchor, -1e8)
+    max_a = float(np.max(masked_anchor))
+    exp_a = np.where(flat_mask, np.exp(masked_anchor - max_a), 0.0)
+    a_sum = float(np.sum(exp_a))
+    a_probs = (exp_a / a_sum if a_sum > 0.0 else exp_a).reshape(MACRO_DIM, MACRO_DIM)
+
+    tw = layers["type_head.weight"][:, :, 0, 0]  # (3, 12)
+    tb = layers["type_head.bias"][:, None]  # (3, 1)
+    t_logits = (tw @ hm_flat + tb).reshape(3, MACRO_DIM, MACRO_DIM)
+    t_shift = t_logits - np.max(t_logits, axis=0, keepdims=True)
+    t_exp = np.exp(t_shift)
+    t_probs = t_exp / np.sum(t_exp, axis=0, keepdims=True)
+
+    pool_mean = h3.mean(axis=(1, 2))
+    pool_max = h3.max(axis=(1, 2))
+    critic_in = np.concatenate([pool_mean, pool_max], axis=0)
+    fc1_out = np.maximum(0.0, layers["critic_fc1.weight"] @ critic_in + layers["critic_fc1.bias"])
+    val_scalar = float((layers["critic_fc2.weight"][0] @ fc1_out) + layers["critic_fc2.bias"][0])
 
     heat = np.kron(a_probs, np.ones((4, 4), dtype=np.float32))
     max_h = float(np.max(heat))

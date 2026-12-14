@@ -9,9 +9,8 @@ from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import gaussian_filter
 
-from backend.nilgiris_data import get_store
+from backend.nilgiris_data import _gaussian_filter, get_store
 
 TILE_PX = 256
 
@@ -98,7 +97,7 @@ def render_topographic_tile(z: int, x: int, y: int) -> bytes:
     lon_grid = np.repeat(lon_cols[None, :], TILE_PX, axis=0)
 
     el, inside = _bilinear_sample_elev(elev_dem, bounds, lat_grid, lon_grid)
-    el_smooth = gaussian_filter(el, sigma=1.15)
+    el_smooth = _gaussian_filter(el, sigma=1.15)
 
     # Directional hillshade from NW sun
     grad_y, grad_x = np.gradient(el_smooth, 2.0, 2.0)

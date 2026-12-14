@@ -24,8 +24,7 @@ from backend.nilgiris_data import (
     extract_sector,
     get_store,
 )
-from backend.optimizer import get_ppo_model, optimize_containment
-from backend.rl_train import WEIGHTS_PATH
+from backend.optimizer import WEIGHTS_PATH, get_ppo_model, optimize_containment
 from backend.tile_renderer import render_topographic_tile
 
 ROOT_DIR = Path(__file__).resolve().parent

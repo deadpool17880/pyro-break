@@ -11,7 +11,45 @@ from typing import Any
 
 import networkx as nx
 import numpy as np
-from scipy.ndimage import distance_transform_edt, gaussian_filter
+
+
+def _gaussian_filter(arr: np.ndarray, sigma: float, truncate: float = 4.0) -> np.ndarray:
+    """Pure-NumPy separable 2D Gaussian blur (matches scipy.ndimage.gaussian_filter reflect mode)."""
+    radius = max(1, int(truncate * sigma + 0.5))
+    x = np.arange(-radius, radius + 1, dtype=np.float32)
+    kernel = np.exp(-0.5 * (x / sigma) ** 2)
+    kernel /= kernel.sum()
+    h, w = arr.shape
+    p0 = np.pad(arr.astype(np.float32), ((radius, radius), (0, 0)), mode="symmetric")
+    tmp = np.zeros((h, w), dtype=np.float32)
+    for k, kw in enumerate(kernel):
+        tmp += kw * p0[k : k + h, :]
+    p1 = np.pad(tmp, ((0, 0), (radius, radius)), mode="symmetric")
+    out = np.zeros((h, w), dtype=np.float32)
+    for k, kw in enumerate(kernel):
+        out += kw * p1[:, k : k + w]
+    return out
+
+
+def _distance_to_roads(road_mask: np.ndarray) -> np.ndarray:
+    """Exact pure-NumPy 2D Euclidean distance transform to non-zero road pixels."""
+    pts = np.argwhere(road_mask > 0)
+    if len(pts) == 0:
+        return np.full(road_mask.shape, 99.0, dtype=np.float32)
+    h, w = road_mask.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    gr = yy.ravel()
+    gc = xx.ravel()
+    pr = pts[:, 0][None, :]
+    pc = pts[:, 1][None, :]
+    min_d2 = np.full(h * w, np.inf, dtype=np.float32)
+    # Chunk rows so peak temporary memory stays tiny even on dense grids
+    for start in range(0, h * w, 512):
+        end = min(h * w, start + 512)
+        dr = gr[start:end, None] - pr
+        dc = gc[start:end, None] - pc
+        min_d2[start:end] = np.min(dr * dr + dc * dc, axis=1)
+    return np.sqrt(min_d2).reshape(h, w).astype(np.float32)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data" / "nilgiris"
@@ -460,7 +498,7 @@ def _synthesize_global_sector(center_lat: float, center_lon: float, sector_id: s
     gy, gx = np.gradient(elev, PIXEL_M, PIXEL_M)
     slope = np.degrees(np.arctan(np.hypot(gy, gx))).astype(np.float32)
     aspect = np.arctan2(-gx, gy).astype(np.float32)
-    smooth_elev = gaussian_filter(elev, sigma=3.5)
+    smooth_elev = _gaussian_filter(elev, sigma=3.5)
     tpi = (elev - smooth_elev).astype(np.float32)
 
     # Synthesize a winding access road & road distance mask
@@ -469,7 +507,7 @@ def _synthesize_global_sector(center_lat: float, center_lon: float, sector_id: s
         rr = int(round(GRID_SIZE * 0.52 + 8.0 * math.sin(col * 0.14 + seed_a)))
         if 0 <= rr < GRID_SIZE:
             road_mask[rr, col] = 1
-    road_dist = distance_transform_edt(road_mask == 0).astype(np.float32)
+    road_dist = _distance_to_roads(road_mask)
     settlement_mask = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
 
     fuel_type = np.full((GRID_SIZE, GRID_SIZE), 4, dtype=np.uint8)
@@ -576,13 +614,13 @@ def extract_sector(center_lat: float, center_lon: float, sector_id: str | None =
     aspect = store.aspect_rad[r0 : r0 + GRID_SIZE, c0 : c0 + GRID_SIZE].copy()
 
     # Topographic Position Index (TPI) highlights ridges (+m) and moist gullies (-m)
-    smooth_elev = gaussian_filter(elev, sigma=3.5)
+    smooth_elev = _gaussian_filter(elev, sigma=3.5)
     tpi = (elev - smooth_elev).astype(np.float32)
 
     road_mask, settlement_mask, local_roads, local_landmarks = _rasterize_roads_and_settlements(
         r0, c0, GRID_SIZE, store.bounds, (full_h, full_w), store.osm_features
     )
-    road_dist = distance_transform_edt(road_mask == 0).astype(np.float32)
+    road_dist = _distance_to_roads(road_mask)
 
     # Derive realistic Nilgiris Fuel Mosaic from elevation, slope, TPI, and OSM WUI/roads
     fuel_type = np.full((GRID_SIZE, GRID_SIZE), 4, dtype=np.uint8)  # Default: Lantana / Dry Deciduous
