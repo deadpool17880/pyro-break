@@ -1,0 +1,23 @@
+{
+  "source": "AWS Open Data Mapzen Terrarium Tiles (SRTM/Copernicus derived)",
+  "zoom": 11,
+  "shape": [
+    1024,
+    1280
+  ],
+  "bounds": {
+    "lat_north": 11.86735091145931,
+    "lat_south": 11.178401873711781,
+    "lon_west": 76.2890625,
+    "lon_east": 77.16796875
+  },
+  "pixel_size_m": {
+    "dx_m": 74.9,
+    "dy_m": 74.39
+  },
+  "elevation_stats_m": {
+    "min": 21.0,
+    "max": 2633.0,
+    "mean": 974.9943237304688
+  }
+}

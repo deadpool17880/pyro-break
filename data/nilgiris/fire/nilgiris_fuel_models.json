@@ -1,0 +1,53 @@
+{
+  "region": "The Nilgiris Biosphere & Reserve Forest",
+  "fuels": {
+    "shola_evergreen": {
+      "label": "Native Montane Shola Forest",
+      "base_ros_m_min": 0.6,
+      "intensity_mw_m": 0.35,
+      "moisture_damping": 0.85,
+      "spotting_prob": 0.02,
+      "notes": "High canopy moisture; naturally acts as a firebreak except under severe drought."
+    },
+    "montane_grassland": {
+      "label": "Frost-Cured Montane Grassland",
+      "base_ros_m_min": 7.5,
+      "intensity_mw_m": 1.2,
+      "moisture_damping": 0.35,
+      "spotting_prob": 0.12,
+      "notes": "December-February winter frost dries grass tips; rapid wind-driven surface spread."
+    },
+    "eucalyptus_wattle": {
+      "label": "Invasive Eucalyptus / Black Wattle Plantation",
+      "base_ros_m_min": 5.8,
+      "intensity_mw_m": 3.8,
+      "moisture_damping": 0.25,
+      "spotting_prob": 0.4,
+      "notes": "Volatile leaf oils & fibrous bark cause high-intensity crown fires and ember spotting."
+    },
+    "lantana_scrub": {
+      "label": "Dry Deciduous + Lantana camara Understory",
+      "base_ros_m_min": 4.2,
+      "intensity_mw_m": 2.4,
+      "moisture_damping": 0.3,
+      "spotting_prob": 0.22,
+      "notes": "Dense ladder fuel around Mudumalai/Sigur edges; carries ground fire into tree canopies."
+    },
+    "tea_settlement_buffer": {
+      "label": "Tea Estate / Village Interface",
+      "base_ros_m_min": 1.4,
+      "intensity_mw_m": 0.6,
+      "moisture_damping": 0.65,
+      "spotting_prob": 0.05,
+      "notes": "Managed pruned tea bushes slow surface flame; priority WUI protection zone."
+    },
+    "water_rock_road": {
+      "label": "Waterbody / Exposed Rock / Paved Ghat Road",
+      "base_ros_m_min": 0.0,
+      "intensity_mw_m": 0.0,
+      "moisture_damping": 1.0,
+      "spotting_prob": 0.0,
+      "notes": "Non-burnable fuelbreak unless crossed by airborne ember spotting."
+    }
+  }
+}
