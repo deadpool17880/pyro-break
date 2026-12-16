@@ -107,12 +107,43 @@ export interface PPOWeightsPayload {
   layers: Record<string, any>;
 }
 
+export interface GeoPolygonFeature {
+  id: string;
+  name: string;
+  kind: string;
+  color?: string;
+  rings: [number, number][][];
+}
+
+export interface GeoLineFeature {
+  id: string;
+  name: string;
+  lines: [number, number][][];
+}
+
+export interface FirmsHotspot {
+  id: string;
+  lat: number;
+  lon: number;
+  bright_ti4: number;
+  scan: number;
+  track: number;
+  frp: number;
+  acq_date: string;
+  acq_time: string;
+  confidence: string;
+}
+
 export interface BootstrapPayload {
   nilgiris_bounds: SectorBounds;
   sectors: SectorMeta[];
   dispatch_hubs: { name: string; lat: number; lon: number }[];
   peaks: { name: string; lat: number; lon: number; ele?: string }[];
   settlements: { name: string; lat: number; lon: number; place: string }[];
+  reserves?: GeoPolygonFeature[];
+  waterbodies?: GeoPolygonFeature[];
+  waterways?: GeoLineFeature[];
+  firms_hotspots?: FirmsHotspot[];
   default_sector: SectorData;
   ppo_weights: PPOWeightsPayload | null;
 }

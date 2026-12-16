@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Flame, Radio, Shield } from 'lucide-react';
 import { ControlDeck } from './components/ControlDeck';
 import { DecisionPanel } from './components/DecisionPanel';
+import { SkeletonBlock } from './components/MotionUI';
 import { NilgirisMap } from './components/NilgirisMap';
 import { TimelineBar } from './components/TimelineBar';
 import { CELL_COUNT, GRID_SIZE } from './engine/firePhysics';
@@ -52,6 +53,7 @@ export function App() {
   const [routes, setRoutes] = useState<RouteData | null>(null);
   const [currentMinute, setCurrentMinute] = useState<number>(120);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isLoadingSector, setIsLoadingSector] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
@@ -190,26 +192,32 @@ export function App() {
     setRoutes(null);
     setCurrentMinute(120);
     setIsPlaying(false);
+    setIsLoadingSector(false);
   }, []);
 
   const handleSelectSector = useCallback(
     (meta: SectorMeta) => {
+      setIsLoadingSector(true);
       fetch(
         `/api/sector?lat=${meta.center_lat}&lon=${meta.center_lon}&sector_id=${encodeURIComponent(meta.id)}`
       )
         .then((res) => res.json() as Promise<SectorData>)
         .then(applySectorLoad)
-        .catch(() => {});
+        .catch(() => setIsLoadingSector(false));
     },
     [applySectorLoad]
   );
 
   const handleRelocateSector = useCallback(
-    (lat: number, lon: number) => {
-      fetch(`/api/sector?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`)
+    (lat: number, lon: number, sectorId?: string) => {
+      setIsLoadingSector(true);
+      const q = sectorId
+        ? `/api/sector?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&sector_id=${encodeURIComponent(sectorId)}`
+        : `/api/sector?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`;
+      fetch(q)
         .then((res) => res.json() as Promise<SectorData>)
         .then(applySectorLoad)
-        .catch(() => {});
+        .catch(() => setIsLoadingSector(false));
     },
     [applySectorLoad]
   );
@@ -323,10 +331,32 @@ export function App() {
 
   if (!bootstrap || !sector) {
     return (
-      <div className="boot-screen">
-        <Shield size={28} className="icon-cyan" />
-        <h1>PyroBreak RL · Mission 01: The Fireline</h1>
-        <p>Loading SRTM DEM, fuel grids, OpenStreetMap routing graph &amp; Maskable PPO weights…</p>
+      <div className="app-shell">
+        <header className="top-bar">
+          <div className="brand-group">
+            <div className="brand-mark" aria-hidden="true"><Shield size={18} /></div>
+            <div>
+              <div className="brand-title">
+                <strong>PyroBreak RL</strong>
+                <span className="mission-pill">Mission 01 · The Fireline</span>
+              </div>
+              <p className="brand-sub">Hydrating Nilgiris SRTM DEM, reserves &amp; Maskable PPO weights…</p>
+            </div>
+          </div>
+        </header>
+        <main className="workspace-grid">
+          <aside className="control-deck">
+            <div className="panel-section"><SkeletonBlock height={110} /></div>
+            <div className="panel-section"><SkeletonBlock height={280} /></div>
+          </aside>
+          <section className="map-column" style={{ padding: '1rem' }}>
+            <SkeletonBlock height="100%" />
+          </section>
+          <aside className="decision-panel">
+            <div className="panel-section"><SkeletonBlock height={90} /></div>
+            <div className="panel-section"><SkeletonBlock height={140} /></div>
+          </aside>
+        </main>
       </div>
     );
   }
@@ -397,6 +427,7 @@ export function App() {
 
         <section className="map-column" aria-label="Interactive Wildfire Tactical Map">
           <NilgirisMap
+            bootstrap={bootstrap}
             sector={sector}
             fuelDisplay={fuelOverride ?? sector.fuel_type}
             manualBarrier={manualBarrier}
@@ -420,6 +451,9 @@ export function App() {
             onPaintCell={handlePaintCell}
             onRelocateSector={handleRelocateSector}
             onResetEdits={handleResetEdits}
+            onToggleGhost={() => setShowGhostPlume((v) => !v)}
+            onToggleRoutes={() => setShowRoutes((v) => !v)}
+            onToggleRidges={() => setShowRidges((v) => !v)}
           />
           <TimelineBar
             currentMinute={currentMinute}
@@ -443,6 +477,7 @@ export function App() {
           actionMode={params.actionMode}
           ignitionCount={ignitionPoints.length}
           ppoMeta={bootstrap.ppo_weights?.training_metrics ?? null}
+          isLoadingSector={isLoadingSector}
         />
       </main>
     </div>

@@ -9,6 +9,7 @@ import {
   SimElementParams,
 } from '../types';
 import { WindCompass } from './WindCompass';
+import { HoldConfirmButton, ProgressButton, TabPillGlide, ToggleSquash } from './MotionUI';
 
 interface RangeControlProps {
   id: string;
@@ -77,7 +78,7 @@ interface ControlDeckProps {
   showRoutes: boolean;
   showRidges: boolean;
   onSelectSector: (sec: SectorMeta) => void;
-  onRelocateSector: (lat: number, lon: number) => void;
+  onRelocateSector: (lat: number, lon: number, sectorId?: string) => void;
   onUpdateParam: <K extends keyof SimElementParams>(key: K, val: SimElementParams[K]) => void;
   onBasemapChange: (m: BasemapMode) => void;
   onLayerModeChange: (m: MapLayerMode) => void;
@@ -127,7 +128,6 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
 
   return (
     <aside className="control-deck" aria-label="Wildfire simulation and element controls">
-      {/* Sector Presets & Global Jump */}
       <div className="panel-section">
         <div className="section-title-row">
           <div className="section-title">
@@ -168,64 +168,47 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
         </div>
       </div>
 
-      {/* Category Tabs */}
-      <div className="deck-tabs" role="tablist" aria-label="Control categories">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'elements'}
-          className={`deck-tab ${tab === 'elements' ? 'active' : ''}`}
-          onClick={() => setTab('elements')}
-        >
-          <Sliders size={13} />
-          <span>Elements</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'tactics'}
-          className={`deck-tab ${tab === 'tactics' ? 'active' : ''}`}
-          onClick={() => setTab('tactics')}
-        >
-          <Truck size={13} />
-          <span>Tactics &amp; AI</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'layers'}
-          className={`deck-tab ${tab === 'layers' ? 'active' : ''}`}
-          onClick={() => setTab('layers')}
-        >
-          <Layers size={13} />
-          <span>Map Layers</span>
-        </button>
-      </div>
+      {/* Category Tabs with Measured Tab Pill Glide */}
+      <TabPillGlide<'elements' | 'tactics' | 'layers'>
+        className="deck-tabs"
+        pillClassName="deck-tab-glide-pill"
+        btnClassName="deck-tab"
+        role="tablist"
+        ariaLabel="Control categories"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { id: 'elements', label: <><Sliders size={13} /><span>Elements</span></> },
+          { id: 'tactics', label: <><Truck size={13} /><span>Tactics &amp; AI</span></> },
+          { id: 'layers', label: <><Layers size={13} /><span>Layers</span></> },
+        ]}
+      />
 
       {tab === 'elements' && (
-        <div className="panel-section">
+        <div className="panel-section handoff-fade">
           <div className="section-title-row">
             <div className="section-title">
               <span>Weather &amp; Terrain Physics</span>
             </div>
             <div className="btn-pair">
-              <button
-                type="button"
+              <ProgressButton
                 className="mini-ghost-btn"
+                busyLabel="Syncing…"
+                doneLabel="Synced"
                 onClick={onSyncWeather}
                 title={`Sync weather from ${activeSector.weather.station}`}
               >
                 <RotateCcw size={11} />
                 <span>Sync</span>
-              </button>
-              <button
-                type="button"
+              </ProgressButton>
+              <HoldConfirmButton
                 className="mini-ghost-btn"
-                onClick={onResetDefaults}
-                title="Reset all physics multipliers & weather to active wildfire preset"
+                holdMs={550}
+                onConfirm={onResetDefaults}
+                title="Hold 0.55s to reset physics multipliers to default"
               >
-                <span>Defaults</span>
-              </button>
+                <span>Hold Reset</span>
+              </HoldConfirmButton>
             </div>
           </div>
 
@@ -322,7 +305,7 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
       )}
 
       {tab === 'tactics' && (
-        <div className="panel-section">
+        <div className="panel-section handoff-fade">
           <div className="section-title">
             <Truck size={14} className="icon-emerald" />
             <span>Crews, Budget &amp; Strategy</span>
@@ -364,26 +347,20 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
             onChange={(v) => onUpdateParam('budgetMult', v)}
           />
 
-          <div className="mode-pills" role="group" aria-label="AI Containment Strategy">
-            {(
-              [
-                ['auto', 'Auto RL Mix'],
-                ['firebreak', 'Firebreak'],
-                ['wetline', 'Wetline'],
-                ['backburn', 'Backburn'],
-                ['manual', 'Manual Only'],
-              ] as [ActionMode, string][]
-            ).map(([mode, lbl]) => (
-              <button
-                key={mode}
-                type="button"
-                className={`pill-btn ${params.actionMode === mode ? 'active' : ''}`}
-                onClick={() => onUpdateParam('actionMode', mode)}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
+          <TabPillGlide<ActionMode>
+            className="mode-pills"
+            btnClassName="pill-btn"
+            ariaLabel="AI Containment Strategy"
+            value={params.actionMode}
+            onChange={(mode) => onUpdateParam('actionMode', mode)}
+            items={[
+              { id: 'auto', label: 'Auto RL Mix' },
+              { id: 'firebreak', label: 'Firebreak' },
+              { id: 'wetline', label: 'Wetline' },
+              { id: 'backburn', label: 'Backburn' },
+              { id: 'manual', label: 'Manual Only' },
+            ]}
+          />
 
           <div className="edit-status-box">
             <span>
@@ -397,9 +374,9 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
                 </button>
               )}
               {manualEditCount > 0 && (
-                <button type="button" className="mini-ghost-btn" onClick={onClearManualEdits}>
-                  Clear Paint
-                </button>
+                <HoldConfirmButton className="mini-ghost-btn" holdMs={550} onConfirm={onClearManualEdits}>
+                  Hold Clear Paint
+                </HoldConfirmButton>
               )}
             </div>
           </div>
@@ -407,52 +384,40 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
       )}
 
       {tab === 'layers' && (
-        <div className="panel-section">
+        <div className="panel-section handoff-fade">
           <div className="section-title">
             <Layers size={14} className="icon-cyan" />
             <span>Basemap &amp; Data Overlays</span>
           </div>
 
-          <div className="mode-pills" role="group" aria-label="Map tile style">
-            {(
-              [
-                ['topo', 'World Topo'],
-                ['osm', 'OSM Street'],
-                ['satellite', 'Satellite'],
-                ['relief', 'Dark Relief'],
-              ] as [BasemapMode, string][]
-            ).map(([mode, lbl]) => (
-              <button
-                key={mode}
-                type="button"
-                className={`pill-btn ${basemapMode === mode ? 'active' : ''}`}
-                onClick={() => onBasemapChange(mode)}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
+          <TabPillGlide<BasemapMode>
+            className="mode-pills"
+            btnClassName="pill-btn"
+            ariaLabel="Map tile style"
+            value={basemapMode}
+            onChange={onBasemapChange}
+            items={[
+              { id: 'topo', label: 'Google Topo' },
+              { id: 'osm', label: 'Google Street' },
+              { id: 'satellite', label: 'NASA Worldview' },
+              { id: 'relief', label: 'Offline Relief' },
+            ]}
+          />
 
-          <div className="mode-pills" role="group" aria-label="Grid data overlay">
-            {(
-              [
-                ['fuel', 'Fuel Mosaic'],
-                ['ndvi', 'NDVI Dryness'],
-                ['slope', 'SRTM Slope'],
-                ['ppo', 'PPO Policy'],
-                ['none', 'Raw Map'],
-              ] as [MapLayerMode, string][]
-            ).map(([mode, lbl]) => (
-              <button
-                key={mode}
-                type="button"
-                className={`pill-btn ${layerMode === mode ? 'active' : ''}`}
-                onClick={() => onLayerModeChange(mode)}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
+          <TabPillGlide<MapLayerMode>
+            className="mode-pills"
+            btnClassName="pill-btn"
+            ariaLabel="Grid data overlay"
+            value={layerMode}
+            onChange={onLayerModeChange}
+            items={[
+              { id: 'fuel', label: 'Fuel Mosaic' },
+              { id: 'ndvi', label: 'NDVI Dryness' },
+              { id: 'slope', label: 'SRTM Slope' },
+              { id: 'ppo', label: 'PPO Policy' },
+              { id: 'none', label: 'Raw Map' },
+            ]}
+          />
 
           <RangeControl
             id="overlay-opacity-slider"
@@ -467,18 +432,9 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
           />
 
           <div className="toggle-checks">
-            <label className="check-row">
-              <input type="checkbox" checked={showGhostPlume} onChange={onToggleGhost} />
-              <span>Show Uncontained Ghost Plume</span>
-            </label>
-            <label className="check-row">
-              <input type="checkbox" checked={showRoutes} onChange={onToggleRoutes} />
-              <span>Show OSM Dispatch &amp; Evac Routes</span>
-            </label>
-            <label className="check-row">
-              <input type="checkbox" checked={showRidges} onChange={onToggleRidges} />
-              <span>Show Topographic Ridge Labels</span>
-            </label>
+            <ToggleSquash checked={showGhostPlume} onChange={onToggleGhost} label="Show Uncontained Ghost Plume" />
+            <ToggleSquash checked={showRoutes} onChange={onToggleRoutes} label="Show OSM Dispatch & Evac Routes" />
+            <ToggleSquash checked={showRidges} onChange={onToggleRidges} label="Show Topographic Ridge Labels" />
           </div>
         </div>
       )}

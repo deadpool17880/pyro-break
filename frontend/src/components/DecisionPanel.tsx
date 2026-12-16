@@ -1,6 +1,7 @@
 import React from 'react';
 import { ShieldCheck, Flame, Route as RouteIcon, BrainCircuit, AlertTriangle } from 'lucide-react';
 import { ActionMode, OptimizationResult, PPOWeightsPayload, RouteData } from '../types';
+import { SkeletonBlock, VelocityTiltCard } from './MotionUI';
 
 interface DecisionPanelProps {
   optimization: OptimizationResult | null;
@@ -9,6 +10,7 @@ interface DecisionPanelProps {
   actionMode: ActionMode;
   ignitionCount: number;
   ppoMeta: PPOWeightsPayload['training_metrics'] | null;
+  isLoadingSector?: boolean;
 }
 
 export const DecisionPanel: React.FC<DecisionPanelProps> = ({
@@ -18,11 +20,21 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
   actionMode,
   ignitionCount,
   ppoMeta,
+  isLoadingSector = false,
 }) => {
-  if (!optimization) {
+  if (!optimization || isLoadingSector) {
     return (
-      <aside className="decision-panel">
-        <div className="panel-section">Initializing PyroBreak RL solver...</div>
+      <aside className="decision-panel" aria-busy="true" aria-label="Solving PyroBreak RL Optimization">
+        <div className="panel-section">
+          <SkeletonBlock height={16} />
+          <SkeletonBlock height={48} />
+        </div>
+        <div className="kpi-grid">
+          <div className="kpi-card"><SkeletonBlock height={54} /></div>
+          <div className="kpi-card"><SkeletonBlock height={54} /></div>
+        </div>
+        <div className="panel-section"><SkeletonBlock height={90} /></div>
+        <div className="panel-section"><SkeletonBlock height={76} /></div>
       </aside>
     );
   }
@@ -93,18 +105,18 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
       </div>
 
       <div className="kpi-grid">
-        <div className="kpi-card emerald">
+        <VelocityTiltCard className="kpi-card emerald">
           <span className="kpi-label">Forest Rescued</span>
           <strong className="kpi-val">{m.rescued_ha} ha</strong>
           <span className="kpi-sub">{m.corridor_saved_pct}% of burn stopped</span>
-        </div>
-        <div className="kpi-card rose">
+        </VelocityTiltCard>
+        <VelocityTiltCard className="kpi-card rose">
           <span className="kpi-label">Contained vs Uncontained</span>
           <strong className="kpi-val">
             {m.contained_burned_ha} <span className="kpi-slash">/ {m.baseline_burned_ha} ha</span>
           </strong>
           <span className="kpi-sub">WUI Asset Saved: {m.wui_saved_pct}%</span>
-        </div>
+        </VelocityTiltCard>
       </div>
 
       <div className="panel-section">

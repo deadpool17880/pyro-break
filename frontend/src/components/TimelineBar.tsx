@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Play, Pause, RotateCcw } from 'lucide-react';
+import { MagneticButton } from './MotionUI';
 
 interface TimelineBarProps {
   currentMinute: number;
@@ -28,7 +29,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
 
   return (
     <div className="timeline-bar" role="region" aria-label="Fire simulation timeline">
-      <button
+      <MagneticButton
         type="button"
         className="timeline-btn"
         onClick={onTogglePlay}
@@ -36,9 +37,9 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
       >
         {isPlaying ? <Pause size={15} /> : <Play size={15} />}
         <span>{isPlaying ? 'Pause' : 'Play'}</span>
-      </button>
+      </MagneticButton>
 
-      <button
+      <MagneticButton
         type="button"
         className="timeline-btn icon-only"
         onClick={onReset}
@@ -46,7 +47,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
         aria-label="Restart flame progression"
       >
         <RotateCcw size={14} />
-      </button>
+      </MagneticButton>
 
       <div className="timeline-slider-wrap">
         <input

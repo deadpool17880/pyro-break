@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
@@ -7,7 +7,6 @@ import {
   Eraser,
   Flame,
   Layers,
-  MapPin,
   RotateCcw,
   Shield,
   Sparkles,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   BasemapMode,
+  BootstrapPayload,
   BrushTool,
   MapLayerMode,
   OptimizationResult,
@@ -22,8 +22,18 @@ import {
   SectorData,
 } from '../types';
 import { ACTION_META, GRID_SIZE } from '../engine/firePhysics';
+import {
+  ExpandSearch,
+  HoldConfirmButton,
+  MagneticButton,
+  OriginMenu,
+  SearchItemOption,
+  TabPillGlide,
+  ToggleSquash,
+} from './MotionUI';
 
 interface NilgirisMapProps {
+  bootstrap: BootstrapPayload;
   sector: SectorData;
   fuelDisplay: number[];
   manualBarrier: number[];
@@ -45,8 +55,11 @@ interface NilgirisMapProps {
   onBrushToolChange: (tool: BrushTool) => void;
   onIgniteLocal: (row: number, col: number, append: boolean) => void;
   onPaintCell: (row: number, col: number, tool: BrushTool) => void;
-  onRelocateSector: (lat: number, lon: number) => void;
+  onRelocateSector: (lat: number, lon: number, sectorId?: string) => void;
   onResetEdits: () => void;
+  onToggleGhost: () => void;
+  onToggleRoutes: () => void;
+  onToggleRidges: () => void;
 }
 
 const CANVAS_SCALE = 4;
@@ -60,6 +73,80 @@ const FUEL_RGB: [number, number, number][] = [
   [161, 98, 7],    // 4 Lantana
   [20, 184, 166],  // 5 Tea / WUI
 ];
+
+/* Zero-encoding direct Leaflet Canvas layer (eliminates synchronous toDataURL PNG stalls) */
+class DirectCanvasBoundsLayer extends L.Layer {
+  private sourceCanvas: HTMLCanvasElement;
+  private canvasEl: HTMLCanvasElement | null = null;
+  private bounds: L.LatLngBounds;
+  private opacity: number;
+
+  constructor(sourceCanvas: HTMLCanvasElement, bounds: L.LatLngBounds, opacity = 1) {
+    super();
+    this.sourceCanvas = sourceCanvas;
+    this.bounds = bounds;
+    this.opacity = opacity;
+  }
+
+  onAdd(map: L.Map): this {
+    const c = L.DomUtil.create('canvas', 'leaflet-layer leaflet-zoom-animated direct-raster-layer') as HTMLCanvasElement;
+    c.style.pointerEvents = 'none';
+    c.style.opacity = String(this.opacity);
+    this.canvasEl = c;
+    map.getPanes().overlayPane.appendChild(c);
+    map.on('viewreset zoom move resize', this.syncPosition, this);
+    this.syncPosition();
+    return this;
+  }
+
+  onRemove(map: L.Map): this {
+    map.off('viewreset zoom move resize', this.syncPosition, this);
+    if (this.canvasEl) {
+      L.DomUtil.remove(this.canvasEl);
+      this.canvasEl = null;
+    }
+    return this;
+  }
+
+  setBounds(bounds: L.LatLngBounds) {
+    this.bounds = bounds;
+    this.syncPosition();
+  }
+
+  setOpacity(opacity: number) {
+    this.opacity = opacity;
+    if (this.canvasEl) this.canvasEl.style.opacity = String(opacity);
+  }
+
+  redrawPixels() {
+    if (!this.canvasEl || !this._map) return;
+    const ctx = this.canvasEl.getContext('2d');
+    if (!ctx) return;
+    const w = this.canvasEl.width;
+    const h = this.canvasEl.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.sourceCanvas, 0, 0, w, h);
+  }
+
+  private syncPosition = () => {
+    const map = this._map;
+    const c = this.canvasEl;
+    if (!map || !c) return;
+    const tl = map.latLngToLayerPoint(this.bounds.getNorthWest());
+    const br = map.latLngToLayerPoint(this.bounds.getSouthEast());
+    const w = Math.max(2, Math.round(br.x - tl.x));
+    const h = Math.max(2, Math.round(br.y - tl.y));
+    L.DomUtil.setPosition(c, tl);
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    }
+    c.style.width = `${w}px`;
+    c.style.height = `${h}px`;
+    this.redrawPixels();
+  };
+}
 
 function lerpColor(
   c1: [number, number, number],
@@ -95,16 +182,17 @@ function latLngToCell(sector: SectorData, lat: number, lon: number): { rr: numbe
 
 const BRUSH_OPTIONS: { id: BrushTool; label: string; title: string; icon: React.ReactNode }[] = [
   { id: 'ignite', label: 'Start Fire', title: 'Click anywhere on map to place/move ignition', icon: <Flame size={13} /> },
-  { id: 'add_fire', label: '+ Spot Fire', title: 'Add multiple simultaneous ignition spots', icon: <Sparkles size={13} /> },
+  { id: 'add_fire', label: '+ Spot', title: 'Add multiple simultaneous ignition spots', icon: <Sparkles size={13} /> },
   { id: 'firebreak', label: 'Firebreak', title: 'Drag across grid to cut cleared green firebreak', icon: <Shield size={13} /> },
   { id: 'wetline', label: 'Wetline', title: 'Drag across grid to drop water/retardant lines', icon: <Droplets size={13} /> },
   { id: 'fuel_euc', label: 'Eucalyptus', title: 'Paint volatile high-spread forest fuel', icon: <Trees size={13} /> },
-  { id: 'fuel_shola', label: 'Shola Wet', title: 'Paint dense moisture-rich native forest barrier', icon: <Trees size={13} /> },
+  { id: 'fuel_shola', label: 'Shola', title: 'Paint dense moisture-rich native forest barrier', icon: <Trees size={13} /> },
   { id: 'fuel_water', label: 'Break/Rock', title: 'Paint non-burnable water, road, or rock line', icon: <Layers size={13} /> },
   { id: 'erase', label: 'Erase', title: 'Remove manual breaks or restore original cell', icon: <Eraser size={13} /> },
 ];
 
 export const NilgirisMap: React.FC<NilgirisMapProps> = ({
+  bootstrap,
   sector,
   fuelDisplay,
   manualBarrier,
@@ -128,18 +216,25 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
   onPaintCell,
   onRelocateSector,
   onResetEdits,
+  onToggleGhost,
+  onToggleRoutes,
+  onToggleRidges,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const baseLayerGroupRef = useRef<L.LayerGroup | null>(null);
-  const terrainOverlayRef = useRef<L.ImageOverlay | null>(null);
-  const fireOverlayRef = useRef<L.ImageOverlay | null>(null);
+  const terrainLayerRef = useRef<DirectCanvasBoundsLayer | null>(null);
+  const fireLayerRef = useRef<DirectCanvasBoundsLayer | null>(null);
+  const geoRefGroupRef = useRef<L.LayerGroup | null>(null);
   const vectorGroupRef = useRef<L.LayerGroup | null>(null);
   const terrainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fireCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastBoundsKeyRef = useRef<string>('');
   const isPaintingRef = useRef<boolean>(false);
 
+  const [showReserves, setShowReserves] = useState(true);
+  const [showWater, setShowWater] = useState(true);
+  const [showFirmsRef, setShowFirmsRef] = useState(true);
   const [hoverInfo, setHoverInfo] = useState<{
     elev: number;
     slope: number;
@@ -147,7 +242,6 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     ndvi: number;
     arrivalMin: number;
   } | null>(null);
-  const [jumpInput, setJumpInput] = useState<string>('');
 
   const sectorRef = useRef(sector);
   const fuelRef = useRef(fuelDisplay);
@@ -165,7 +259,33 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
   onPaintRef.current = onPaintCell;
   onRelocateRef.current = onRelocateSector;
 
-  // Initialize Leaflet map once (worldwide zoom enabled)
+  // Build searchable Nilgiris quick-jump items
+  const searchItems: SearchItemOption[] = useMemo(() => {
+    const list: SearchItemOption[] = [];
+    for (const s of bootstrap.sectors) {
+      list.push({ id: `sec:${s.id}`, label: s.name, kind: 'SECTOR', lat: s.center_lat, lon: s.center_lon, zoom: 13 });
+    }
+    for (const r of bootstrap.reserves || []) {
+      const ring = r.rings?.[0];
+      if (ring?.length) {
+        const lat = ring.reduce((a, p) => a + p[0], 0) / ring.length;
+        const lon = ring.reduce((a, p) => a + p[1], 0) / ring.length;
+        list.push({ id: `res:${r.id}`, label: r.name, kind: 'RESERVE', lat, lon, zoom: 12 });
+      }
+    }
+    for (const f of bootstrap.firms_hotspots || []) {
+      list.push({ id: `firms:${f.id}`, label: `${f.id} (${f.frp} MW · ${f.bright_ti4} K)`, kind: 'NASA FIRMS', lat: f.lat, lon: f.lon, zoom: 13 });
+    }
+    for (const p of bootstrap.peaks) {
+      list.push({ id: `pk:${p.name}`, label: p.ele ? `${p.name} (${p.ele}m)` : p.name, kind: 'PEAK', lat: p.lat, lon: p.lon, zoom: 13 });
+    }
+    for (const st of bootstrap.settlements) {
+      list.push({ id: `st:${st.name}`, label: st.name, kind: st.place.toUpperCase(), lat: st.lat, lon: st.lon, zoom: 13 });
+    }
+    return list;
+  }, [bootstrap]);
+
+  // Initialize Leaflet map once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -173,7 +293,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
       center: [sector.bounds.center_lat, sector.bounds.center_lon],
       zoom: 13,
       minZoom: 3,
-      maxZoom: 17,
+      maxZoom: 18,
       zoomControl: false,
       attributionControl: false,
     });
@@ -198,12 +318,14 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     fCanvas.height = CANVAS_PX;
     fireCanvasRef.current = fCanvas;
 
-    const tOverlay = L.imageOverlay(tCanvas.toDataURL(), b, { opacity: overlayOpacity, interactive: false }).addTo(map);
-    const fOverlay = L.imageOverlay(fCanvas.toDataURL(), b, { opacity: 0.94, interactive: false }).addTo(map);
+    const tLayer = new DirectCanvasBoundsLayer(tCanvas, b, overlayOpacity).addTo(map);
+    const fLayer = new DirectCanvasBoundsLayer(fCanvas, b, 0.94).addTo(map);
+    const gGroup = L.layerGroup().addTo(map);
     const vGroup = L.layerGroup().addTo(map);
 
-    terrainOverlayRef.current = tOverlay;
-    fireOverlayRef.current = fOverlay;
+    terrainLayerRef.current = tLayer;
+    fireLayerRef.current = fLayer;
+    geoRefGroupRef.current = gGroup;
     vectorGroupRef.current = vGroup;
     mapRef.current = map;
 
@@ -231,7 +353,6 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
           onIgniteRef.current(rr, cc, tool === 'add_fire');
           return;
         }
-        // Clicked outside tactical zone anywhere on Earth -> relocate & ignite at exact point!
         const clampedLat = Math.max(-80, Math.min(80, lat));
         const clampedLon = ((lng + 540) % 360) - 180;
         onRelocateRef.current(clampedLat, clampedLon);
@@ -277,7 +398,6 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     };
   }, []);
 
-  // Enable/disable map dragging cleanly depending on whether user is igniting (pan allowed) vs painting strokes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -288,35 +408,40 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     }
   }, [brushTool]);
 
-  // Update active basemap tile source
+  // Update active basemap tile source (Google Topo, Google Street, NASA Worldview + Satellite, Offline Relief)
   useEffect(() => {
     const baseGroup = baseLayerGroupRef.current;
     if (!baseGroup) return;
     baseGroup.clearLayers();
 
     if (basemapMode === 'topo') {
-      L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-        { maxNativeZoom: 17, maxZoom: 18 }
-      ).addTo(baseGroup);
+      L.tileLayer('https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}', {
+        subdomains: '0123',
+        maxNativeZoom: 18,
+        maxZoom: 18,
+      }).addTo(baseGroup);
     } else if (basemapMode === 'osm') {
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+        subdomains: '0123',
         maxNativeZoom: 19,
         maxZoom: 19,
       }).addTo(baseGroup);
     } else if (basemapMode === 'satellite') {
       L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        { maxNativeZoom: 17, maxZoom: 18 }
+        'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg',
+        { maxNativeZoom: 9, maxZoom: 18 }
       ).addTo(baseGroup);
-      L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-        { maxNativeZoom: 17, maxZoom: 18, opacity: 0.85 }
-      ).addTo(baseGroup);
+      L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+        subdomains: '0123',
+        minZoom: 11,
+        maxNativeZoom: 18,
+        maxZoom: 18,
+        opacity: 0.78,
+      }).addTo(baseGroup);
     } else {
       L.tileLayer('/tiles/{z}/{x}/{y}.png', {
         maxNativeZoom: 15,
-        maxZoom: 17,
+        maxZoom: 18,
         className: 'nilgiris-base-tiles',
       }).addTo(baseGroup);
     }
@@ -325,18 +450,18 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
   // Update overlay opacity & bounds when sector changes
   useEffect(() => {
     const map = mapRef.current;
-    const tOverlay = terrainOverlayRef.current;
-    const fOverlay = fireOverlayRef.current;
-    if (!map || !tOverlay || !fOverlay) return;
+    const tLayer = terrainLayerRef.current;
+    const fLayer = fireLayerRef.current;
+    if (!map || !tLayer || !fLayer) return;
 
     const boundsKey = `${sector.bounds.lat_north}:${sector.bounds.lon_west}`;
     const b = L.latLngBounds(
       [sector.bounds.lat_south, sector.bounds.lon_west],
       [sector.bounds.lat_north, sector.bounds.lon_east]
     );
-    tOverlay.setBounds(b);
-    fOverlay.setBounds(b);
-    tOverlay.setOpacity(layerMode === 'none' ? 0 : overlayOpacity);
+    tLayer.setBounds(b);
+    fLayer.setBounds(b);
+    tLayer.setOpacity(layerMode === 'none' ? 0 : overlayOpacity);
 
     if (lastBoundsKeyRef.current !== boundsKey) {
       lastBoundsKeyRef.current = boundsKey;
@@ -344,17 +469,97 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     }
   }, [sector, layerMode, overlayOpacity]);
 
-  // Render Terrain / Intelligence Raster Canvas
+  // Render Static Reference Layers (Protected Reserves, Waterbodies, Landmarks, NASA FIRMS 375m Pixels)
+  useEffect(() => {
+    const gGroup = geoRefGroupRef.current;
+    if (!gGroup) return;
+    gGroup.clearLayers();
+
+    if (showReserves && bootstrap.reserves?.length) {
+      for (const res of bootstrap.reserves) {
+        for (const ring of res.rings) {
+          L.polygon(ring, {
+            color: '#22c55e',
+            weight: 1.5,
+            dashArray: '6 4',
+            fillColor: '#16a34a',
+            fillOpacity: 0.08,
+            interactive: false,
+          }).addTo(gGroup);
+        }
+      }
+    }
+
+    if (showWater) {
+      for (const wb of bootstrap.waterbodies || []) {
+        for (const ring of wb.rings) {
+          L.polygon(ring, {
+            color: '#0284c7',
+            weight: 1.2,
+            fillColor: '#38bdf8',
+            fillOpacity: 0.34,
+          })
+            .bindTooltip(wb.name, { direction: 'top' })
+            .addTo(gGroup);
+        }
+      }
+      for (const ww of bootstrap.waterways || []) {
+        for (const line of ww.lines) {
+          L.polyline(line, { color: '#38bdf8', weight: 2.2, opacity: 0.65 })
+            .bindTooltip(ww.name, { sticky: true })
+            .addTo(gGroup);
+        }
+      }
+    }
+
+    if (showFirmsRef && bootstrap.firms_hotspots?.length) {
+      for (const hs of bootstrap.firms_hotspots) {
+        const halfLat = (hs.track * 0.5) / 111.0;
+        const halfLon = (hs.scan * 0.5) / (111.0 * Math.cos((hs.lat * Math.PI) / 180));
+        L.rectangle(
+          [
+            [hs.lat - halfLat, hs.lon - halfLon],
+            [hs.lat + halfLat, hs.lon + halfLon],
+          ],
+          {
+            color: hs.confidence === 'h' ? '#ef4444' : '#f97316',
+            weight: 1.5,
+            fillColor: hs.bright_ti4 >= 340 ? '#fb923c' : '#f59e0b',
+            fillOpacity: 0.38,
+          }
+        )
+          .bindTooltip(
+            `NASA VIIRS 375m (${hs.id}) · T4 ${hs.bright_ti4}K · FRP ${hs.frp}MW · ${hs.acq_date}`,
+            { direction: 'top' }
+          )
+          .addTo(gGroup);
+      }
+    }
+
+    for (const lm of sector.landmarks.slice(0, 12)) {
+      L.circleMarker([lm.lat, lm.lon], {
+        radius: lm.category === 'settlement' ? 4 : 3.5,
+        color: lm.category === 'settlement' ? '#fef08a' : '#cbd5e1',
+        fillColor: lm.category === 'settlement' ? '#f59e0b' : '#475569',
+        fillOpacity: 0.9,
+        weight: 1.5,
+      })
+        .bindTooltip(`${lm.name}${lm.ele ? ` (${lm.ele}m)` : ''}`, { direction: 'top' })
+        .addTo(gGroup);
+    }
+  }, [bootstrap, sector.landmarks, showReserves, showWater, showFirmsRef]);
+
+  // Render Terrain / Intelligence Raster Canvas (zero toDataURL!)
   useEffect(() => {
     const canvas = terrainCanvasRef.current;
-    const overlay = terrainOverlayRef.current;
-    if (!canvas || !overlay) return;
+    const layer = terrainLayerRef.current;
+    if (!canvas || !layer) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     if (layerMode === 'none') {
       ctx.clearRect(0, 0, CANVAS_PX, CANVAS_PX);
-      overlay.setUrl(canvas.toDataURL());
+      layer.redrawPixels();
       return;
     }
 
@@ -365,7 +570,6 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     const fuel = fuelDisplay;
     const dry = sector.dryness;
     const ppo = optimization?.ppo_heatmap;
-
     const rhMod = 1.15 - 0.005 * relHumidityPct;
 
     for (let r = 0; r < GRID_SIZE; r++) {
@@ -428,14 +632,14 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
       }
     }
     ctx.putImageData(img, 0, 0);
-    overlay.setUrl(canvas.toDataURL());
+    layer.redrawPixels();
   }, [sector, fuelDisplay, layerMode, relHumidityPct, optimization?.ppo_heatmap]);
 
-  // Render Live Fire, Uncontained Ghost Plume & Manual Painted Barriers Canvas
+  // Render Live Fire, Ghost Plume & Manual Painted Barriers (zero toDataURL!)
   useEffect(() => {
     const canvas = fireCanvasRef.current;
-    const overlay = fireOverlayRef.current;
-    if (!canvas || !overlay) return;
+    const layer = fireLayerRef.current;
+    if (!canvas || !layer) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -455,29 +659,11 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
 
         if (!contActive && !baseActive && manBar === 0) continue;
 
-        let rr = 0;
-        let gg = 0;
-        let bb = 0;
-        let aa = 0;
-
+        let rr = 0, gg = 0, bb = 0, aa = 0;
         if (manBar > 0) {
-          // User-drawn barriers rendered crisp & vivid right on top
-          if (manBar === 1) {
-            rr = 16;
-            gg = 235;
-            bb = 155;
-            aa = 245;
-          } else if (manBar === 2) {
-            rr = 56;
-            gg = 210;
-            bb = 255;
-            aa = 245;
-          } else {
-            rr = 200;
-            gg = 135;
-            bb = 255;
-            aa = 245;
-          }
+          if (manBar === 1) { rr = 16; gg = 235; bb = 155; aa = 245; }
+          else if (manBar === 2) { rr = 56; gg = 210; bb = 255; aa = 245; }
+          else { rr = 200; gg = 135; bb = 255; aa = 245; }
         } else if (contActive) {
           const age = currentMinute - ct;
           if (age <= 12) {
@@ -487,33 +673,19 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
             bb = Math.round(20 + 90 * hot * hot);
             aa = 238;
           } else {
-            rr = 124;
-            gg = 45;
-            bb = 18;
-            aa = 168;
+            rr = 124; gg = 45; bb = 18; aa = 168;
           }
         } else if (baseActive) {
           const age = currentMinute - bt;
-          if (age <= 9) {
-            rr = 251;
-            gg = 113;
-            bb = 133;
-            aa = 200;
-          } else {
-            rr = 225;
-            gg = 29;
-            bb = 72;
-            aa = 155;
-          }
+          if (age <= 9) { rr = 251; gg = 113; bb = 133; aa = 200; }
+          else { rr = 225; gg = 29; bb = 72; aa = 155; }
         }
 
         for (let sr = 0; sr < CANVAS_SCALE; sr++) {
           const py = r * CANVAS_SCALE + sr;
           for (let sc = 0; sc < CANVAS_SCALE; sc++) {
             const px = c * CANVAS_SCALE + sc;
-            if (manBar === 0 && !contActive && baseActive && ((px + py) % 4 === 0)) {
-              continue;
-            }
+            if (manBar === 0 && !contActive && baseActive && ((px + py) % 4 === 0)) continue;
             const pIdx = (py * CANVAS_PX + px) * 4;
             data[pIdx] = rr;
             data[pIdx + 1] = gg;
@@ -525,10 +697,10 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     }
 
     ctx.putImageData(img, 0, 0);
-    overlay.setUrl(canvas.toDataURL());
+    layer.redrawPixels();
   }, [optimization, manualBarrier, currentMinute, showGhostPlume]);
 
-  // Render Leaflet Vector Overlays: Sector Box, Ridges, OSM Routes, AI Barrier Segments, Multiple Ignitions
+  // Render Dynamic Tactical Vectors: Sector Frame, Routes, AI Barrier Segments, Ignitions
   useEffect(() => {
     const group = vectorGroupRef.current;
     if (!group) return;
@@ -542,10 +714,10 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
       ],
       {
         color: '#22d3ee',
-        weight: 2,
+        weight: 1.8,
         dashArray: '6 5',
         fill: false,
-        opacity: 0.78,
+        opacity: 0.72,
         interactive: false,
       }
     ).addTo(group);
@@ -573,18 +745,6 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
           }),
         }).addTo(group);
       }
-    }
-
-    for (const lm of sector.landmarks.slice(0, 12)) {
-      L.circleMarker([lm.lat, lm.lon], {
-        radius: lm.category === 'settlement' ? 4 : 3.5,
-        color: lm.category === 'settlement' ? '#fef08a' : '#cbd5e1',
-        fillColor: lm.category === 'settlement' ? '#f59e0b' : '#475569',
-        fillOpacity: 0.9,
-        weight: 1.5,
-      })
-        .bindTooltip(`${lm.name}${lm.ele ? ` (${lm.ele}m)` : ''}`, { direction: 'top' })
-        .addTo(group);
     }
 
     if (showRoutes && routes?.dispatch_route && routes.dispatch_route.coords.length >= 2) {
@@ -658,7 +818,6 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
       }
     }
 
-    // Multiple Ignition Markers
     for (const [ir, ic] of ignitionPoints) {
       const ignLatLng = cellToLatLng(sector, ir, ic);
       L.marker(ignLatLng, {
@@ -673,19 +832,6 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     }
   }, [sector, ignitionPoints, optimization, routes, showRoutes, showRidges]);
 
-  const handleJumpSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parts = jumpInput.trim().split(/[\s,]+/);
-    if (parts.length === 2) {
-      const lat = Number(parts[0]);
-      const lon = Number(parts[1]);
-      if (Number.isFinite(lat) && Number.isFinite(lon) && lat >= -82 && lat <= 82 && lon >= -180 && lon <= 180) {
-        onRelocateSector(lat, lon);
-        setJumpInput('');
-      }
-    }
-  };
-
   const pushDeg = (windFromDeg + 180) % 360;
   const paintActive = brushTool !== 'ignite' && brushTool !== 'add_fire';
 
@@ -693,81 +839,96 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     <div className={`map-stage ${paintActive ? 'paint-cursor' : ''}`}>
       <div ref={containerRef} className="leaflet-canvas-host" />
 
-      {/* Top-Left Live Wind & Basemap Switcher */}
+      {/* Top-Left: Basemap Tab Pill Glide + Expanding Search */}
       <div className="map-hud-top-left">
-        <div className="hud-chip">
-          <span
-            className="wind-mini-arrow"
-            style={{ transform: `rotate(${pushDeg}deg)` }}
-            aria-hidden="true"
-          >
-            ↑
-          </span>
-          <span>
-            <strong>{windSpeedKmh} km/h</strong> · Pushing {Math.round(pushDeg)}°
-          </span>
+        <div className="hud-row-inline">
+          <div className="hud-chip">
+            <span className="wind-mini-arrow" style={{ transform: `rotate(${pushDeg}deg)` }} aria-hidden="true">
+              ↑
+            </span>
+            <span>
+              <strong>{windSpeedKmh} km/h</strong> · {Math.round(pushDeg)}°
+            </span>
+          </div>
+
+          <ExpandSearch
+            items={searchItems}
+            placeholder="Find sector, reserve, FIRMS or lat, lon…"
+            onSelect={(item) => {
+              const secId = item.id.startsWith('sec:') ? item.id.slice(4) : undefined;
+              onRelocateSector(item.lat, item.lon, secId);
+            }}
+            onCoordsSubmit={(lat, lon) => onRelocateSector(lat, lon)}
+          />
         </div>
 
-        <div className="map-basemap-bar" role="group" aria-label="Base map selector">
-          {(
-            [
-              ['topo', 'Topo Map'],
-              ['osm', 'Street Map'],
-              ['satellite', 'Satellite'],
-              ['relief', 'Dark Relief'],
-            ] as [BasemapMode, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`basemap-btn ${basemapMode === id ? 'active' : ''}`}
-              onClick={() => onBasemapChange(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <TabPillGlide<BasemapMode>
+          className="map-basemap-bar"
+          pillClassName="basemap-glide-pill"
+          btnClassName="basemap-btn"
+          ariaLabel="Base map reference style"
+          value={basemapMode}
+          onChange={onBasemapChange}
+          items={[
+            { id: 'topo', label: 'Google Topo' },
+            { id: 'osm', label: 'Google Street' },
+            { id: 'satellite', label: 'NASA Worldview' },
+            { id: 'relief', label: 'Offline Relief' },
+          ]}
+        />
       </div>
 
-      {/* Top-Right Interactive Fire & Landscape Brush Toolbar */}
+      {/* Top-Right: Origin-Aware Quick Layers + Paint Brushes */}
       <div className="map-hud-top-right">
-        <div className="brush-toolbar" role="group" aria-label="Map click and paint tools">
-          {BRUSH_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className={`brush-btn ${brushTool === opt.id ? 'active' : ''}`}
-              onClick={() => onBrushToolChange(opt.id)}
-              title={opt.title}
+        <div className="brush-row-top">
+          <div className="brush-toolbar" role="group" aria-label="Map click and paint tools">
+            {BRUSH_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`brush-btn ${brushTool === opt.id ? 'active' : ''}`}
+                onClick={() => onBrushToolChange(opt.id)}
+                title={opt.title}
+              >
+                {opt.icon}
+                <span>{opt.label}</span>
+              </button>
+            ))}
+            <HoldConfirmButton
+              className="brush-btn reset"
+              holdMs={550}
+              onConfirm={onResetEdits}
+              title="Hold 0.55s to clear manual barriers, fuel edits & extra fires"
             >
-              {opt.icon}
-              <span>{opt.label}</span>
-            </button>
-          ))}
-          <button
-            type="button"
-            className="brush-btn reset"
-            onClick={onResetEdits}
-            title="Clear manual barriers, painted fuel edits & extra fires"
-          >
-            <RotateCcw size={13} />
-            <span>Clear</span>
-          </button>
-        </div>
+              <RotateCcw size={12} />
+              <span>Hold Clear</span>
+            </HoldConfirmButton>
+          </div>
 
-        <div className="map-coord-bar">
-          <form onSubmit={handleJumpSubmit} className="coord-form">
-            <MapPin size={12} className="icon-cyan" />
-            <input
-              type="text"
-              value={jumpInput}
-              onChange={(e) => setJumpInput(e.target.value)}
-              placeholder="Jump lat, lon (e.g. 11.66, 76.62)"
-              aria-label="Jump to latitude and longitude anywhere on map"
-            />
-            <button type="submit" className="coord-go-btn">Go</button>
-          </form>
-          <button
+          <OriginMenu
+            align="right"
+            triggerClassName="coord-center-btn"
+            triggerLabel={
+              <>
+                <Layers size={12} />
+                <span>Overlays</span>
+              </>
+            }
+          >
+            {() => (
+              <div className="origin-menu-list">
+                <div className="origin-menu-heading">Reference &amp; Vector Overlays</div>
+                <ToggleSquash checked={showReserves} onChange={() => setShowReserves((v) => !v)} label="Protected Reserves (OSM)" />
+                <ToggleSquash checked={showWater} onChange={() => setShowWater((v) => !v)} label="Reservoirs & Rivers" />
+                <ToggleSquash checked={showFirmsRef} onChange={() => setShowFirmsRef((v) => !v)} label="NASA FIRMS 375m Pixels" />
+                <ToggleSquash checked={showRoutes} onChange={onToggleRoutes} label="OSM Dispatch & Evac" />
+                <ToggleSquash checked={showRidges} onChange={onToggleRidges} label="Topographic Ridges" />
+                <ToggleSquash checked={showGhostPlume} onChange={onToggleGhost} label="Uncontained Ghost Plume" />
+              </div>
+            )}
+          </OriginMenu>
+
+          <MagneticButton
             type="button"
             className="coord-center-btn"
             onClick={() => mapRef.current?.flyTo([sector.bounds.center_lat, sector.bounds.center_lon], 13, { duration: 0.4 })}
@@ -775,7 +936,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
           >
             <Crosshair size={12} />
             <span>Center</span>
-          </button>
+          </MagneticButton>
         </div>
       </div>
 
@@ -783,10 +944,10 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
       <div className="map-hover-hud">
         <span className="hud-mode-badge">
           {brushTool === 'ignite'
-            ? 'Click anywhere (inside grid or anywhere on Earth) to ignite'
+            ? 'Click map anywhere to ignite'
             : brushTool === 'add_fire'
-            ? 'Click inside grid to drop extra simultaneous fire spot'
-            : `Paint Active (${brushTool.replace('fuel_', '')}): Drag across grid cells`}
+            ? 'Click grid for spot fire'
+            : `Paint (${brushTool.replace('fuel_', '')}): drag cells`}
         </span>
         {hoverInfo && (
           <>

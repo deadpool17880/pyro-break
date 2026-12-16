@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 from contextlib import asynccontextmanager
@@ -135,12 +136,43 @@ def bootstrap() -> dict[str, Any]:
         )
     ]
 
+    reserves_water_path = DATA_DIR / "osm" / "nilgiris_reserves_water.json"
+    reserves_water = (
+        json.loads(reserves_water_path.read_text())
+        if reserves_water_path.exists()
+        else {"reserves": [], "waterbodies": [], "waterways": []}
+    )
+
+    firms_path = DATA_DIR / "fire" / "firms_viirs_sample_schema.csv"
+    firms_hotspots: list[dict[str, Any]] = []
+    if firms_path.exists():
+        with firms_path.open("r", encoding="utf-8") as fh:
+            for idx, row in enumerate(csv.DictReader(fh), start=1):
+                firms_hotspots.append(
+                    {
+                        "id": f"VIIRS-{idx:02d}",
+                        "lat": float(row["latitude"]),
+                        "lon": float(row["longitude"]),
+                        "bright_ti4": float(row.get("bright_ti4", 330.0)),
+                        "scan": float(row.get("scan", 0.39)),
+                        "track": float(row.get("track", 0.36)),
+                        "frp": float(row.get("frp", 12.0)),
+                        "acq_date": row.get("acq_date", ""),
+                        "acq_time": row.get("acq_time", ""),
+                        "confidence": row.get("confidence", "n"),
+                    }
+                )
+
     return {
         "nilgiris_bounds": store.bounds,
         "sectors": CURATED_SECTORS,
         "dispatch_hubs": DISPATCH_HUBS,
         "peaks": store.peaks[:30],
         "settlements": major_settlements[:40],
+        "reserves": reserves_water.get("reserves", []),
+        "waterbodies": reserves_water.get("waterbodies", []),
+        "waterways": reserves_water.get("waterways", []),
+        "firms_hotspots": firms_hotspots,
         "default_sector": sector_data,
         "ppo_weights": ppo_weights,
     }
