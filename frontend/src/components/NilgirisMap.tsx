@@ -839,48 +839,48 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     <div className={`map-stage ${paintActive ? 'paint-cursor' : ''}`}>
       <div ref={containerRef} className="leaflet-canvas-host" />
 
-      {/* Top-Left: Basemap Tab Pill Glide + Expanding Search */}
-      <div className="map-hud-top-left">
-        <div className="hud-row-inline">
-          <div className="hud-chip">
-            <span className="wind-mini-arrow" style={{ transform: `rotate(${pushDeg}deg)` }} aria-hidden="true">
-              ↑
-            </span>
-            <span>
-              <strong>{windSpeedKmh} km/h</strong> · {Math.round(pushDeg)}°
-            </span>
+      <div className="map-hud-top-bar">
+        {/* Top-Left: Wind, Expanding Search & Basemap Tab Pill Glide */}
+        <div className="map-hud-top-left">
+          <div className="hud-row-inline">
+            <div className="hud-chip">
+              <span className="wind-mini-arrow" style={{ transform: `rotate(${pushDeg}deg)` }} aria-hidden="true">
+                ↑
+              </span>
+              <span>
+                <strong>{windSpeedKmh} km/h</strong> · {Math.round(pushDeg)}°
+              </span>
+            </div>
+
+            <ExpandSearch
+              items={searchItems}
+              placeholder="Find sector, reserve, FIRMS or lat, lon…"
+              onSelect={(item) => {
+                const secId = item.id.startsWith('sec:') ? item.id.slice(4) : undefined;
+                onRelocateSector(item.lat, item.lon, secId);
+              }}
+              onCoordsSubmit={(lat, lon) => onRelocateSector(lat, lon)}
+            />
           </div>
 
-          <ExpandSearch
-            items={searchItems}
-            placeholder="Find sector, reserve, FIRMS or lat, lon…"
-            onSelect={(item) => {
-              const secId = item.id.startsWith('sec:') ? item.id.slice(4) : undefined;
-              onRelocateSector(item.lat, item.lon, secId);
-            }}
-            onCoordsSubmit={(lat, lon) => onRelocateSector(lat, lon)}
+          <TabPillGlide<BasemapMode>
+            className="map-basemap-bar"
+            pillClassName="basemap-glide-pill"
+            btnClassName="basemap-btn"
+            ariaLabel="Base map reference style"
+            value={basemapMode}
+            onChange={onBasemapChange}
+            items={[
+              { id: 'topo', label: 'Google Topo' },
+              { id: 'osm', label: 'Google Street' },
+              { id: 'satellite', label: 'NASA Worldview' },
+              { id: 'relief', label: 'Offline Relief' },
+            ]}
           />
         </div>
 
-        <TabPillGlide<BasemapMode>
-          className="map-basemap-bar"
-          pillClassName="basemap-glide-pill"
-          btnClassName="basemap-btn"
-          ariaLabel="Base map reference style"
-          value={basemapMode}
-          onChange={onBasemapChange}
-          items={[
-            { id: 'topo', label: 'Google Topo' },
-            { id: 'osm', label: 'Google Street' },
-            { id: 'satellite', label: 'NASA Worldview' },
-            { id: 'relief', label: 'Offline Relief' },
-          ]}
-        />
-      </div>
-
-      {/* Top-Right: Origin-Aware Quick Layers + Paint Brushes */}
-      <div className="map-hud-top-right">
-        <div className="brush-row-top">
+        {/* Top-Right: Origin-Aware Quick Layers + Paint Brushes */}
+        <div className="map-hud-top-right">
           <div className="brush-toolbar" role="group" aria-label="Map click and paint tools">
             {BRUSH_OPTIONS.map((opt) => (
               <button
@@ -896,47 +896,49 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
             ))}
             <HoldConfirmButton
               className="brush-btn reset"
-              holdMs={550}
+              holdMs={580}
               onConfirm={onResetEdits}
-              title="Hold 0.55s to clear manual barriers, fuel edits & extra fires"
+              title="Hold 0.6s to clear manual barriers, fuel edits & extra fires"
             >
               <RotateCcw size={12} />
               <span>Hold Clear</span>
             </HoldConfirmButton>
           </div>
 
-          <OriginMenu
-            align="right"
-            triggerClassName="coord-center-btn"
-            triggerLabel={
-              <>
-                <Layers size={12} />
-                <span>Overlays</span>
-              </>
-            }
-          >
-            {() => (
-              <div className="origin-menu-list">
-                <div className="origin-menu-heading">Reference &amp; Vector Overlays</div>
-                <ToggleSquash checked={showReserves} onChange={() => setShowReserves((v) => !v)} label="Protected Reserves (OSM)" />
-                <ToggleSquash checked={showWater} onChange={() => setShowWater((v) => !v)} label="Reservoirs & Rivers" />
-                <ToggleSquash checked={showFirmsRef} onChange={() => setShowFirmsRef((v) => !v)} label="NASA FIRMS 375m Pixels" />
-                <ToggleSquash checked={showRoutes} onChange={onToggleRoutes} label="OSM Dispatch & Evac" />
-                <ToggleSquash checked={showRidges} onChange={onToggleRidges} label="Topographic Ridges" />
-                <ToggleSquash checked={showGhostPlume} onChange={onToggleGhost} label="Uncontained Ghost Plume" />
-              </div>
-            )}
-          </OriginMenu>
+          <div className="hud-actions-right">
+            <OriginMenu
+              align="right"
+              triggerClassName="coord-center-btn"
+              triggerLabel={
+                <>
+                  <Layers size={12} />
+                  <span>Overlays</span>
+                </>
+              }
+            >
+              {() => (
+                <div className="origin-menu-list">
+                  <div className="origin-menu-heading">Reference &amp; Vector Overlays</div>
+                  <ToggleSquash checked={showReserves} onChange={() => setShowReserves((v) => !v)} label="Protected Reserves (OSM)" />
+                  <ToggleSquash checked={showWater} onChange={() => setShowWater((v) => !v)} label="Reservoirs & Rivers" />
+                  <ToggleSquash checked={showFirmsRef} onChange={() => setShowFirmsRef((v) => !v)} label="NASA FIRMS 375m Pixels" />
+                  <ToggleSquash checked={showRoutes} onChange={onToggleRoutes} label="OSM Dispatch & Evac" />
+                  <ToggleSquash checked={showRidges} onChange={onToggleRidges} label="Topographic Ridges" />
+                  <ToggleSquash checked={showGhostPlume} onChange={onToggleGhost} label="Uncontained Ghost Plume" />
+                </div>
+              )}
+            </OriginMenu>
 
-          <MagneticButton
-            type="button"
-            className="coord-center-btn"
-            onClick={() => mapRef.current?.flyTo([sector.bounds.center_lat, sector.bounds.center_lon], 13, { duration: 0.4 })}
-            title="Re-center on active fireline sector"
-          >
-            <Crosshair size={12} />
-            <span>Center</span>
-          </MagneticButton>
+            <MagneticButton
+              type="button"
+              className="coord-center-btn"
+              onClick={() => mapRef.current?.flyTo([sector.bounds.center_lat, sector.bounds.center_lon], 13, { duration: 0.4 })}
+              title="Re-center on active fireline sector"
+            >
+              <Crosshair size={12} />
+              <span>Center</span>
+            </MagneticButton>
+          </div>
         </div>
       </div>
 

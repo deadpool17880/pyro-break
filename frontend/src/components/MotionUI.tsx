@@ -140,20 +140,30 @@ export const HoldConfirmButton: React.FC<HoldConfirmButtonProps> = ({
   disabled = false,
 }) => {
   const [holding, setHolding] = useState(false);
+  const [nudge, setNudge] = useState(false);
   const [progress, setProgress] = useState(0);
   const [done, setDone] = useState(false);
   const rafRef = useRef(0);
   const startRef = useRef(0);
+  const wasHoldingRef = useRef(false);
 
-  const stop = () => {
+  const stop = (fromPointerRelease = false) => {
     cancelAnimationFrame(rafRef.current);
+    const elapsed = performance.now() - startRef.current;
     setHolding(false);
     setProgress(0);
+    if (fromPointerRelease && wasHoldingRef.current && elapsed > 20 && elapsed < holdMs) {
+      setNudge(true);
+      window.setTimeout(() => setNudge(false), 680);
+    }
+    wasHoldingRef.current = false;
   };
 
   const begin = (e: React.SyntheticEvent) => {
     if (disabled) return;
     if ('button' in e && (e as React.PointerEvent).button !== 0) return;
+    wasHoldingRef.current = true;
+    setNudge(false);
     setHolding(true);
     setDone(false);
     startRef.current = performance.now();
@@ -161,10 +171,10 @@ export const HoldConfirmButton: React.FC<HoldConfirmButtonProps> = ({
       const p = Math.min(1, (now - startRef.current) / holdMs);
       setProgress(p);
       if (p >= 1) {
-        stop();
+        stop(false);
         setDone(true);
         Promise.resolve(onConfirm()).finally(() => {
-          window.setTimeout(() => setDone(false), 750);
+          window.setTimeout(() => setDone(false), 850);
         });
       } else {
         rafRef.current = requestAnimationFrame(step);
@@ -180,11 +190,11 @@ export const HoldConfirmButton: React.FC<HoldConfirmButtonProps> = ({
       type="button"
       disabled={disabled}
       title={title}
-      className={`motion-hold-btn ${className} ${holding ? 'is-holding' : ''} ${done ? 'is-done' : ''}`}
+      className={`motion-hold-btn ${className} ${holding ? 'is-holding' : ''} ${nudge ? 'hold-nudge' : ''} ${done ? 'is-done' : ''}`}
       onPointerDown={begin}
-      onPointerUp={stop}
-      onPointerLeave={stop}
-      onPointerCancel={stop}
+      onPointerUp={() => stop(true)}
+      onPointerLeave={() => stop(false)}
+      onPointerCancel={() => stop(false)}
       onKeyDown={(e) => {
         if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
           e.preventDefault();
@@ -192,11 +202,11 @@ export const HoldConfirmButton: React.FC<HoldConfirmButtonProps> = ({
         }
       }}
       onKeyUp={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') stop();
+        if (e.key === 'Enter' || e.key === ' ') stop(true);
       }}
     >
       <span className="motion-hold-fill" style={{ transform: `scaleX(${progress})` }} aria-hidden="true" />
-      <span className="motion-btn-inner">{done ? 'Confirmed ✓' : holding ? 'Keep holding…' : children}</span>
+      <span className="motion-btn-inner">{done ? 'Confirmed ✓' : nudge ? 'Hold 0.6s ↓' : holding ? 'Holding…' : children}</span>
     </button>
   );
 };
@@ -269,12 +279,15 @@ export const ProgressButton: React.FC<ProgressButtonProps> = ({
 
   const handleClick = async () => {
     if (busy) return;
+    const t0 = performance.now();
     setInternalBusy(true);
     setDone(false);
     try {
       await Promise.resolve(onClick());
+      const waitMore = Math.max(0, 280 - (performance.now() - t0));
+      if (waitMore > 0) await new Promise((r) => setTimeout(r, waitMore));
       setDone(true);
-      window.setTimeout(() => setDone(false), 750);
+      window.setTimeout(() => setDone(false), 850);
     } finally {
       setInternalBusy(false);
     }
