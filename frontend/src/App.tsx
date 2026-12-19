@@ -20,10 +20,10 @@ import {
 } from './types';
 
 const DEFAULT_ELEMENTS: SimElementParams = {
-  windSpeedKmh: 28,
+  windSpeedKmh: 30,
   windFromDeg: 225,
   temperatureC: 28,
-  relHumidityPct: 36,
+  relHumidityPct: 34,
   drynessMult: 1.0,
   slopeMult: 1.0,
   spottingMult: 1.0,
@@ -107,10 +107,10 @@ export function App() {
         const w = payload.default_sector.weather;
         setParams((prev) => ({
           ...prev,
-          windSpeedKmh: Math.max(28, Math.round(w.wind_speed_kmh)),
+          windSpeedKmh: Math.max(30, Math.round(w.wind_speed_kmh)),
           windFromDeg: Math.round(w.wind_from_deg),
           temperatureC: Math.max(24, Math.round(w.temperature_c)),
-          relHumidityPct: Math.min(36, Math.max(22, Math.round(w.rel_humidity_pct))),
+          relHumidityPct: Math.min(34, Math.max(22, Math.round(w.rel_humidity_pct))),
         }));
       })
       .catch((err) => {

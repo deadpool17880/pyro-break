@@ -246,6 +246,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
 
   const [showReserves, setShowReserves] = useState(true);
   const [showWater, setShowWater] = useState(true);
+  const [showPriorityWui, setShowPriorityWui] = useState(true);
   const [showFirmsRef, setShowFirmsRef] = useState(true);
   const [hoverInfo, setHoverInfo] = useState<{
     elev: number;
@@ -866,6 +867,24 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
       }).addTo(group);
     }
 
+    if (showPriorityWui && sector.priority_mask?.length) {
+      for (let r = 0; r < GRID_SIZE; r++) {
+        for (let c = 0; c < GRID_SIZE; c++) {
+          if (sector.priority_mask[r * GRID_SIZE + c] > 0) {
+            const cPt = cellToLatLng(sector, r, c);
+            L.circleMarker(cPt, {
+              radius: 2.2,
+              color: '#fbbf24',
+              weight: 0.8,
+              fillColor: '#f59e0b',
+              fillOpacity: 0.28,
+              interactive: false,
+            }).addTo(group);
+          }
+        }
+      }
+    }
+
     // Render Mission 01 Fog Bank, Spot-Fire Ember Arcs, Backburn Escapes, Hub & Animated Crews
     if (benchmark) {
       const activeStrat = benchmark.strategies[activeStrategy];
@@ -993,7 +1012,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
         }
       }
     }
-  }, [sector, ignitionPoints, optimization, benchmark, activeStrategy, fogOcclusion, currentMinute, routes, showRoutes, showRidges]);
+  }, [sector, ignitionPoints, optimization, benchmark, activeStrategy, fogOcclusion, currentMinute, routes, showRoutes, showRidges, showPriorityWui]);
 
   const effectiveWindFrom =
     windShiftStep > 0 && currentMinute >= windShiftStep * 10
@@ -1089,6 +1108,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
                   <div className="origin-menu-heading">Reference &amp; Vector Overlays</div>
                   <ToggleSquash checked={showReserves} onChange={() => setShowReserves((v) => !v)} label="Protected Reserves (OSM)" />
                   <ToggleSquash checked={showWater} onChange={() => setShowWater((v) => !v)} label="Reservoirs & Rivers" />
+                  <ToggleSquash checked={showPriorityWui} onChange={() => setShowPriorityWui((v) => !v)} label="WUI Priority Zones" />
                   <ToggleSquash checked={showFirmsRef} onChange={() => setShowFirmsRef((v) => !v)} label="NASA FIRMS 375m Pixels" />
                   <ToggleSquash checked={showRoutes} onChange={onToggleRoutes} label="OSM Dispatch & Evac" />
                   <ToggleSquash checked={showRidges} onChange={onToggleRidges} label="Topographic Ridges" />

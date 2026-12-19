@@ -54,15 +54,36 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
   const activeStep = Math.max(1, Math.min(36, Math.round(currentMinute / 10) || 1));
 
   const stepRationale = useMemo(() => {
-    if (!benchmark) return [];
+    if (!benchmark) return { items: [], fallbackStep: null as number | null };
     const strat = benchmark.strategies[activeStrategy];
     const exact = strat.rationale_log.filter((item) => item.step === activeStep);
-    if (exact.length > 0) return exact;
-    // Fallback to most recent rationale step <= activeStep
+    const activeExact = exact.filter(
+      (i) => i.action !== 'hold' && i.action !== 'return_hub' && i.action !== 'refill' && i.action !== 'cooldown'
+    );
+    if (activeExact.length > 0) return { items: exact, fallbackStep: null as number | null };
+    const priorActive = strat.rationale_log.filter(
+      (i) =>
+        i.step <= activeStep &&
+        i.action !== 'hold' &&
+        i.action !== 'return_hub' &&
+        i.action !== 'refill' &&
+        i.action !== 'cooldown'
+    );
+    if (priorActive.length > 0) {
+      const s = priorActive[priorActive.length - 1].step;
+      return {
+        items: strat.rationale_log.filter((i) => i.step === s),
+        fallbackStep: s !== activeStep ? s : null,
+      };
+    }
+    if (exact.length > 0) return { items: exact, fallbackStep: null as number | null };
     const prior = strat.rationale_log.filter((item) => item.step <= activeStep);
-    if (prior.length === 0) return strat.rationale_log.slice(0, 3);
+    if (prior.length === 0) return { items: strat.rationale_log.slice(0, 3), fallbackStep: null as number | null };
     const lastStep = prior[prior.length - 1].step;
-    return prior.filter((item) => item.step === lastStep);
+    return {
+      items: prior.filter((item) => item.step === lastStep),
+      fallbackStep: lastStep !== activeStep ? lastStep : null,
+    };
   }, [benchmark, activeStrategy, activeStep]);
 
   const handleExportBrief = () => {
@@ -96,7 +117,7 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `incident_brief_${sector.sector_id}_seed${benchmark.params.seed}.json`;
+    a.download = 'incident_brief.json';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -227,12 +248,14 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
           <table className="bench-table" aria-label="Strategy comparison table">
             <thead>
               <tr>
-                <th>Strategy</th>
+                <th>Strat</th>
                 <th>Burn</th>
+                <th>End</th>
                 <th>Line</th>
                 <th>ha/100m</th>
                 <th>Spot</th>
                 <th>BB</th>
+                <th>Ref</th>
               </tr>
             </thead>
             <tbody>
@@ -240,16 +263,18 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
                 [
                   ['none', 'Baseline', mNone],
                   ['naive', 'Naive', mNaive],
-                  ['pyro_break', 'Pyro-Break', mPB],
+                  ['pyro_break', 'Pyro-Brk', mPB],
                 ] as const
               ).map(([key, label, met]) => (
                 <tr key={key} className={key === activeStrategy ? 'active-row' : ''}>
                   <td className={`strat-cell ${key}`}>{label}</td>
-                  <td>{met.burned_ha} ha</td>
+                  <td>{met.burned_ha}</td>
+                  <td>{met.containment_minutes}m</td>
                   <td>{met.firebreak_m}m</td>
                   <td>{met.ha_per_100m_line}</td>
                   <td>{met.spot_fires}</td>
                   <td>{met.backburn_escapes}</td>
+                  <td>{met.refills}</td>
                 </tr>
               ))}
             </tbody>
@@ -314,9 +339,9 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
         <div className="section-title-row">
           <div className="section-title">
             <BrainCircuit size={13} className="icon-cyan" />
-            <span>Monte Carlo Envelope ({benchmark.monte_carlo.n_runs} seeds)</span>
+            <span>Monte Carlo ({benchmark.monte_carlo.n_runs} seeds)</span>
           </div>
-          <span className="diag-mini">min · med · p90 · max</span>
+          <span className="diag-mini nowrap">min · med · p90 · max</span>
         </div>
         <div className="mc-list">
           {(
@@ -357,13 +382,15 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
         <div className="section-title-row">
           <div className="section-title">
             <CloudFog size={13} className="icon-cyan" />
-            <span>Dispatch Rationale (T+{activeStep * 10}m)</span>
+            <span>
+              Dispatch Rationale ({stepRationale.fallbackStep ? `Peak T+${stepRationale.fallbackStep * 10}m` : `T+${activeStep * 10}m`})
+            </span>
           </div>
-          <span className="diag-mini">{activeStrategy.replace('_', '-')}</span>
+          <span className="diag-mini nowrap">{activeStrategy.replace('_', '-')}</span>
         </div>
-        {stepRationale.length > 0 ? (
+        {stepRationale.items.length > 0 ? (
           <div className="rationale-list">
-            {stepRationale.map((item, idx) => (
+            {stepRationale.items.map((item, idx) => (
               <div key={`${item.crew_id}-${item.step}-${idx}`} className="rationale-card">
                 <div className="rat-head">
                   <span className={`truck-badge status-${item.status}`}>C{item.crew_id}</span>

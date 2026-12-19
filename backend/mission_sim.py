@@ -51,32 +51,39 @@ def _wind_dir_vec(wind_from_deg: float) -> tuple[float, float]:
 
 
 def _build_fog_bank(step: int, ignition_rc: tuple[int, int], wind_from_deg: float, enabled: bool) -> np.ndarray:
-    """Deterministic Nilgiri valley fog bank drifting gently downwind."""
+    """Deterministic Nilgiri valley fog bank drifting over the active fire corridor."""
     mask = np.zeros((GRID_SIZE, GRID_SIZE), dtype=bool)
     if not enabled:
         return mask
     wdr, wdc = _wind_dir_vec(wind_from_deg)
-    drift = 0.25 * step
-    cr = np.clip(ignition_rc[0] + wdr * (6.0 + drift), 8.0, GRID_SIZE - 9.0)
-    cc = np.clip(ignition_rc[1] + wdc * (6.0 + drift), 8.0, GRID_SIZE - 9.0)
+    drift = 0.22 * step
+    cr = np.clip(ignition_rc[0] + wdr * (3.5 + drift), 8.0, GRID_SIZE - 9.0)
+    cc = np.clip(ignition_rc[1] + wdc * (3.5 + drift), 8.0, GRID_SIZE - 9.0)
     yy, xx = np.ogrid[:GRID_SIZE, :GRID_SIZE]
-    rx, ry = 13.0, 10.5
+    rx, ry = 16.5, 14.0
     ell = ((yy - cr) / ry) ** 2 + ((xx - cc) / rx) ** 2 <= 1.0
     mask[ell] = True
     return mask
 
 
 def _find_hub_anchor(ignition_rc: tuple[int, int], road_mask: np.ndarray, barrier_mask: np.ndarray) -> tuple[int, int]:
-    """Pick a road-accessible staging hub anchor outside the immediate ignition."""
+    """Pick a road-accessible staging hub anchor inside interior bounds away from ignition."""
     ir, ic = ignition_rc
     roads = np.argwhere((road_mask > 0) & (barrier_mask == 0))
     if len(roads) > 0:
-        dists = np.hypot(roads[:, 0] - ir, roads[:, 1] - ic)
-        far = roads[(dists >= 7.0) & (dists <= 22.0)]
-        cand = far if len(far) > 0 else roads
+        interior = roads[
+            (roads[:, 0] >= 5)
+            & (roads[:, 0] <= GRID_SIZE - 6)
+            & (roads[:, 1] >= 5)
+            & (roads[:, 1] <= GRID_SIZE - 6)
+        ]
+        pool = interior if len(interior) > 0 else roads
+        dists = np.hypot(pool[:, 0] - ir, pool[:, 1] - ic)
+        far = pool[(dists >= 7.0) & (dists <= 24.0)]
+        cand = far if len(far) > 0 else pool
         best = cand[int(np.argmin(np.hypot(cand[:, 0] - ir, cand[:, 1] - ic)))]
         return int(best[0]), int(best[1])
-    return max(2, min(GRID_SIZE - 3, ir + 10)), max(2, min(GRID_SIZE - 3, ic - 10))
+    return max(5, min(GRID_SIZE - 6, ir + 10)), max(5, min(GRID_SIZE - 6, ic - 10))
 
 
 def _find_ridge_prestage(
@@ -100,9 +107,9 @@ def _find_ridge_prestage(
             if dist < 4.5 or dist > 13.0:
                 continue
             align = (dr * wdr + dc * wdc) / dist
-            if align < 0.25:
+            if align < 0.55:
                 continue
-            sc = align * 1.4 + float(risk_score[r, c]) * 1.8 + max(0.0, float(tpi_m[r, c]) / 25.0) * 0.9 - abs(dist - 8.5) * 0.08
+            sc = align * 2.2 + float(risk_score[r, c]) * 1.6 + max(0.0, float(tpi_m[r, c]) / 25.0) * 0.9 - abs(dist - 6.5) * 0.12
             if sc > best_sc:
                 best_sc = sc
                 best_pt = (r, c)
@@ -174,10 +181,10 @@ def run_single_strategy(
     hub_rc = _find_hub_anchor((ir, ic), road_mask, barrier_mask)
     ridge_rc = _find_ridge_prestage((ir, ic), tpi, risk_score, barrier_mask, wind_from_deg)
 
-    # Give initial active burn core (radius 1 downwind) so crews immediately face a realistic front
+    # Start with realistic 3-4 cell downwind flame front so reactive direct attack cannot unrealistically snuff s=1
     init_wdr, init_wdc = _wind_dir_vec(wind_from_deg)
-    for dr, dc, _, udr, udc in NEIGHBORS_8[:4]:
-        if udr * init_wdr + udc * init_wdc > 0.2:
+    for dr, dc, _, udr, udc in NEIGHBORS_8:
+        if udr * init_wdr + udc * init_wdc >= 0.0:
             nr, nc = ir + dr, ic + dc
             if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE and barrier_mask[nr, nc] == 0:
                 state[nr, nc] = STATE_BURNING
@@ -375,20 +382,21 @@ def run_single_strategy(
                         for dr, dc, _, _, _ in NEIGHBORS_8:
                             nr, nc = br + dr, bc + dc
                             if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE and (nr, nc) not in seen_front:
-                                if state[nr, nc] == STATE_UNBURNED and barrier_mask[nr, nc] == 0:
+                                if state[nr, nc] in (STATE_UNBURNED, STATE_BURNING) and barrier_mask[nr, nc] == 0:
                                     seen_front.add((nr, nc))
                                     dist = math.hypot(nr - crw["r"], nc - crw["c"])
                                     align = ((nr - ir) * wdr + (nc - ic) * wdc) / (math.hypot(nr - ir, nc - ic) + 1e-4)
                                     anchor_b = _anchor_to_barrier_bonus(nr, nc, barrier_mask, state)
-                                    pri_b = 1.4 if priority_mask[nr, nc] else 0.0
-                                    dup_pen = 3.0 if any(math.hypot(nr - rr, nc - cc) < 2.8 for rr, cc in reserved_targets) else 0.0
+                                    pri_b = 1.15 if priority_mask[nr, nc] else 0.0
+                                    dup_pen = 6.5 if any(math.hypot(nr - rr, nc - cc) < 2.5 for rr, cc in reserved_targets) else 0.0
                                     sc = (
-                                        float(risk_score[nr, nc]) * 2.2
-                                        + max(0.0, float(slope[nr, nc]) / 45.0) * 0.65
-                                        + max(0.0, align) * 1.45
+                                        float(risk_score[nr, nc]) * 2.3
+                                        + max(0.0, float(slope[nr, nc]) / 45.0) * 0.7
+                                        + max(0.0, align) * 2.4
+                                        + (1.5 if state[nr, nc] == STATE_BURNING else 0.4)
                                         + anchor_b
                                         + pri_b
-                                        - dist * 0.06
+                                        - dist * 0.11
                                         - dup_pen
                                     )
                                     cand_scores.append((sc, (nr, nc), False, "visible_front"))
@@ -404,7 +412,7 @@ def run_single_strategy(
                             dist = math.hypot(r - crw["r"], c - crw["c"])
                             anchor_b = _anchor_to_barrier_bonus(r, c, barrier_mask, state)
                             pri_b = 1.4 if priority_mask[r, c] else 0.0
-                            dup_pen = 3.0 if any(math.hypot(r - rr, c - cc) < 2.8 for rr, cc in reserved_targets) else 0.0
+                            dup_pen = 12.0 if any(math.hypot(r - rr, c - cc) < 3.2 for rr, cc in reserved_targets) else 0.0
                             sc = float(risk_score[r, c]) * 2.2 + anchor_b + pri_b - math.hypot(r - proj_r, c - proj_c) * 0.22 - dist * 0.04 - dup_pen
                             cand_scores.append((sc, (r, c), True, "fog_risk_prior"))
 
@@ -414,7 +422,17 @@ def run_single_strategy(
                     reserved_targets.append(target_rc)
                     tr, tc = target_rc
                     has_anchor = _anchor_to_barrier_bonus(tr, tc, barrier_mask, state) > 0.0
-                    if enable_backburn and not priority_mask[tr, tc] and tpi[tr, tc] > 4.0 and wind_speed_kmh >= 20.0:
+                    t_align = ((tr - ir) * wdr + (tc - ic) * wdc) / (math.hypot(tr - ir, tc - ic) + 1e-4)
+                    if (
+                        not fog_prior
+                        and enable_backburn
+                        and not priority_mask[tr, tc]
+                        and tpi[tr, tc] > 7.5
+                        and t_align > 0.35
+                        and road_cost[tr, tc] > 1.2
+                        and 20.0 <= wind_speed_kmh <= 42.0
+                        and slope[tr, tc] < 24.0
+                    ):
                         action_kind = "backburn"
                     elif road_cost[tr, tc] <= 1.2:
                         action_kind = "wetline"
@@ -452,7 +470,7 @@ def run_single_strategy(
                     ]
                 )
                 placed_any = False
-                for odr, odc in seg_offsets:
+                for seg_i, (odr, odc) in enumerate(seg_offsets):
                     pr = max(0, min(GRID_SIZE - 1, tr + odr))
                     pc = max(0, min(GRID_SIZE - 1, tc + odc))
                     if state[pr, pc] not in (STATE_UNBURNED, STATE_BURNING) or barrier_mask[pr, pc] > 0:
@@ -463,18 +481,19 @@ def run_single_strategy(
                         barrier_at[pr, pc] = t_min
                         barrier_type[pr, pc] = 3
                         backburn_cells += 1
-                        esc_p = 0.04 + (0.14 if wind_speed_kmh >= 30.0 else 0.0) + (0.10 if cur_rh < 32.0 else 0.0) + (0.06 if slope[pr, pc] >= 20.0 else 0.0)
-                        if crn_bb[step, pr, pc] < esc_p:
-                            for er, ec, _, _, _ in NEIGHBORS_8[:4]:
-                                nr, nc = pr + er, pc + ec
-                                if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE and state[nr, nc] == STATE_UNBURNED and barrier_mask[nr, nc] == 0:
-                                    state[nr, nc] = STATE_BURNING
-                                    burned_at[nr, nc] = t_min
-                                    backburn_escapes += 1
-                                    backburn_escape_events.append(
-                                        {"step": step, "minute": t_min, "rc": [nr, nc], "crew_id": crw["id"], "reason": "controlled_burnout_breach"}
-                                    )
-                                    break
+                        if seg_i == 0:
+                            esc_p = 0.02 + (0.04 if wind_speed_kmh >= 30.0 else 0.0) + (0.04 if cur_rh < 35.0 else 0.0) + (0.04 if slope[pr, pc] >= 18.0 else 0.0)
+                            if crn_bb[step, pr, pc] < esc_p:
+                                for er, ec, _, _, _ in NEIGHBORS_8[:4]:
+                                    nr, nc = pr + er, pc + ec
+                                    if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE and state[nr, nc] == STATE_UNBURNED and barrier_mask[nr, nc] == 0:
+                                        state[nr, nc] = STATE_BURNING
+                                        burned_at[nr, nc] = t_min
+                                        backburn_escapes += 1
+                                        backburn_escape_events.append(
+                                            {"step": step, "minute": t_min, "rc": [nr, nc], "crew_id": crw["id"], "reason": "controlled_burnout_breach"}
+                                        )
+                                        break
                     elif action_kind == "wetline":
                         state[pr, pc] = STATE_WETLINE
                         barrier_at[pr, pc] = t_min
@@ -488,7 +507,10 @@ def run_single_strategy(
                 if placed_any:
                     crw["cargo"] -= 1
                     crw["actions"] += 1
-                    crw["cooldown"] = 1 if (action_kind == "backburn" or (action_kind == "firebreak" and slope[tr, tc] >= 22.0)) else 0
+                    if strategy == "naive":
+                        crw["cooldown"] = 1 if fuel_load[tr, tc] >= 0.72 else 0
+                    else:
+                        crw["cooldown"] = 1 if (action_kind == "backburn" or (action_kind == "firebreak" and slope[tr, tc] >= 28.0)) else 0
                     crw["status"] = "suppressing"
                 else:
                     crw["status"] = "moving"
@@ -553,11 +575,11 @@ def run_single_strategy(
                     newly_ignited.append((nr, nc))
 
             # Spot-fire ember jumps (1–3 cells downwind)
-            if spotting_mult > 0.0 and wind_speed_kmh >= 22.0 and burn_age[r, c] == 1:
-                p_spot = 0.025 * float(fuel_load[r, c]) * ((wind_speed_kmh - 18.0) / 28.0) * spotting_mult
-                if cur_rh < 36.0:
+            if spotting_mult > 0.0 and wind_speed_kmh >= 20.0 and burn_age[r, c] == 1:
+                p_spot = 0.042 * float(fuel_load[r, c]) * ((wind_speed_kmh - 16.0) / 26.0) * spotting_mult
+                if cur_rh < 38.0:
                     p_spot *= 1.3
-                if crn_spot[step, r, c] < min(0.24, p_spot):
+                if crn_spot[step, r, c] < min(0.28, p_spot):
                     hop = int(crn_hop[step, r, c])
                     sr = r + int(round(hop * wdr))
                     sc = c + int(round(hop * wdc))

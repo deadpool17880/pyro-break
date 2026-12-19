@@ -54,6 +54,7 @@ def _distance_to_roads(road_mask: np.ndarray) -> np.ndarray:
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data" / "nilgiris"
+RAW_DATA_DIRS = [ROOT_DIR / "raw", ROOT_DIR / "data" / "raw"]
 RAW_DATA_DIR = ROOT_DIR / "data" / "raw"
 
 GRID_SIZE = 64
@@ -150,9 +151,9 @@ CURATED_SECTORS = [
         "id": "sigur_kalhatti",
         "name": "Sigur–Kalhatti Ghat Escarpment",
         "subtitle": "Steep foothills rising into Eucalyptus & Shola ridges",
-        "center_lat": 11.525,
-        "center_lon": 76.645,
-        "default_ignition": [38, 28],
+        "center_lat": 11.542,
+        "center_lon": 76.652,
+        "default_ignition": [36, 26],
         "station": "Masinagudi (Sigur)",
     },
     {
@@ -288,12 +289,15 @@ def get_store() -> NilgirisStore:
     if rw_path.exists():
         waterbodies = json.loads(rw_path.read_text()).get("waterbodies", [])
 
-    # Load and clean NASA FIRMS sample/raw CSV (deduplicate + clip to valid bounds)
-    firms_path = (
-        next((p for p in (RAW_DATA_DIR / "fire").glob("*.csv")), None)
-        if (RAW_DATA_DIR / "fire").exists()
-        else None
-    )
+    # Load and clean NASA FIRMS sample/raw CSV (checks ./raw/fire and ./data/raw/fire before bundled CSV)
+    firms_path = None
+    for raw_base in RAW_DATA_DIRS:
+        cand = next((p for p in (raw_base / "fire").glob("*.csv")), None) if (raw_base / "fire").exists() else None
+        if cand is None and raw_base.exists():
+            cand = next((p for p in raw_base.glob("*firms*.csv")), None)
+        if cand is not None:
+            firms_path = cand
+            break
     if firms_path is None:
         firms_path = DATA_DIR / "fire" / "firms_viirs_sample_schema.csv"
 
@@ -437,21 +441,32 @@ def compute_risk_score(
 
 
 def build_data_provenance(is_synthetic_fallback: bool = False) -> dict[str, Any]:
-    """Report ./data/raw/ ingestion vs bundled offline Nilgiris dataset + quality caveats."""
+    """Report ./raw/ and ./data/raw/ ingestion vs bundled offline Nilgiris dataset + caveats."""
     store = get_store()
-    raw_slots = {
-        "dem": RAW_DATA_DIR / "dem",
-        "landcover": RAW_DATA_DIR / "landcover",
-        "weather": RAW_DATA_DIR / "weather",
-        "fire": RAW_DATA_DIR / "fire",
-        "infrastructure": RAW_DATA_DIR / "infrastructure",
-    }
-    raw_present: dict[str, list[str]] = {}
-    for key, folder in raw_slots.items():
-        if folder.exists():
-            raw_present[key] = sorted(p.name for p in folder.iterdir() if not p.name.startswith("."))
-        else:
-            raw_present[key] = []
+    raw_slots = ("dem", "landcover", "weather", "fire", "infrastructure")
+    raw_present: dict[str, list[str]] = {k: [] for k in raw_slots}
+    for raw_base in RAW_DATA_DIRS:
+        if not raw_base.exists():
+            continue
+        for key in raw_slots:
+            folder = raw_base / key
+            if folder.exists():
+                for p in sorted(folder.iterdir()):
+                    if not p.name.startswith(".") and p.name not in raw_present[key]:
+                        raw_present[key].append(p.name)
+        # Also detect flat files placed directly in ./raw/
+        for p in sorted(raw_base.iterdir()):
+            if p.is_file() and not p.name.startswith("."):
+                lname = p.name.lower()
+                slot = (
+                    "dem" if "dem" in lname or lname.endswith(".tif")
+                    else "weather" if "weather" in lname or "era5" in lname
+                    else "fire" if "firms" in lname or "viirs" in lname or lname.endswith(".csv")
+                    else "infrastructure" if "road" in lname or "osm" in lname or "geojson" in lname
+                    else "landcover"
+                )
+                if p.name not in raw_present[slot]:
+                    raw_present[slot].append(p.name)
 
     used_bundled = not any(len(v) > 0 for v in raw_present.values())
     status = "synthetic_global_fallback" if is_synthetic_fallback else ("raw_ingested" if not used_bundled else "bundled_nilgiris_offline")

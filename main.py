@@ -6,12 +6,14 @@ import csv
 import io
 import json
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
 
 import numpy as np
 from fastapi import FastAPI, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
@@ -293,6 +295,61 @@ def run_mission_benchmark(req: MissionBenchmarkRequest) -> dict[str, Any]:
         crew_capacity=req.crew_capacity,
         crew2_ridge_prestage=req.crew2_ridge_prestage,
         enable_backburn=req.enable_backburn,
+    )
+
+
+@app.post("/api/mission/brief")
+def export_mission_brief(req: MissionBenchmarkRequest) -> JSONResponse:
+    sec = extract_sector(req.center_lat, req.center_lon, req.sector_id)
+    ign = (
+        (
+            max(0, min(GRID_SIZE - 1, int(req.ignition_rc[0]))),
+            max(0, min(GRID_SIZE - 1, int(req.ignition_rc[1]))),
+        )
+        if req.ignition_rc
+        else tuple(sec["default_ignition"])
+    )
+    bm = benchmark_mission(
+        sec,
+        seed=req.seed,
+        mc_runs=req.mc_runs,
+        ignition_rc=ign,
+        wind_speed_kmh=req.wind_speed_kmh,
+        wind_from_deg=req.wind_from_deg,
+        rel_humidity_pct=req.rel_humidity_pct,
+        wind_shift_step=req.wind_shift_step,
+        wind_veer_deg=req.wind_veer_deg,
+        moisture_drop=req.moisture_drop,
+        spotting_mult=req.spotting_mult,
+        fog_occlusion=req.fog_occlusion,
+        n_crews=req.n_crews,
+        crew_capacity=req.crew_capacity,
+        crew2_ridge_prestage=req.crew2_ridge_prestage,
+        enable_backburn=req.enable_backburn,
+    )
+    brief = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "mission": "Ooty Hacks 2026 — Mission 01: The Fireline (Pyro-Break)",
+        "sector": {
+            "id": sec["sector_id"],
+            "name": sec["name"],
+            "grid_spec": f"{sec['grid_size']}x{sec['grid_size']} @ {sec['pixel_m']}m/cell ({sec['cell_area_ha']} ha/cell)",
+            "bounds": sec["bounds"],
+            "ignition_rc": list(ign),
+            "weather_snapshot": sec["weather"],
+        },
+        "simulation_params": bm["params"],
+        "benchmark_metrics": {k: v["metrics"] for k, v in bm["strategies"].items()},
+        "counterfactual_crew2_prestage": bm["counterfactual"],
+        "monte_carlo_envelope": bm["monte_carlo"],
+        "spot_fire_events": bm["strategies"]["pyro_break"]["spot_fire_events"],
+        "backburn_escape_events": bm["strategies"]["pyro_break"]["backburn_escape_events"],
+        "dispatch_rationale_log": bm["strategies"]["pyro_break"]["rationale_log"],
+        "data_provenance": sec.get("data_provenance"),
+    }
+    return JSONResponse(
+        content=brief,
+        headers={"Content-Disposition": 'attachment; filename="incident_brief.json"'},
     )
 
 

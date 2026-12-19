@@ -130,30 +130,40 @@ function computeRiskArray(buf: MissionBuffers, windSpeedKmh: number, rhPct: numb
 
 function findHubAnchor(ignRc: [number, number], buf: MissionBuffers): [number, number] {
   const [ir, ic] = ignRc;
-  let bestDist = 1e9;
-  let bestPt: [number, number] | null = null;
-  let fallbackDist = 1e9;
-  let fallbackPt: [number, number] | null = null;
+  let intFarDist = 1e9;
+  let intFarPt: [number, number] | null = null;
+  let intAnyDist = 1e9;
+  let intAnyPt: [number, number] | null = null;
+  let anyDist = 1e9;
+  let anyPt: [number, number] | null = null;
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
       const idx = r * GRID_SIZE + c;
       if (buf.roadMask[idx] === 0 || buf.barrierMask[idx] > 0) continue;
       const d = Math.hypot(r - ir, c - ic);
-      if (d >= 7.0 && d <= 22.0 && d < bestDist) {
-        bestDist = d;
-        bestPt = [r, c];
+      const isInt = r >= 5 && r <= GRID_SIZE - 6 && c >= 5 && c <= GRID_SIZE - 6;
+      if (isInt) {
+        if (d >= 7.0 && d <= 24.0 && d < intFarDist) {
+          intFarDist = d;
+          intFarPt = [r, c];
+        }
+        if (d < intAnyDist) {
+          intAnyDist = d;
+          intAnyPt = [r, c];
+        }
       }
-      if (d < fallbackDist) {
-        fallbackDist = d;
-        fallbackPt = [r, c];
+      if (d < anyDist) {
+        anyDist = d;
+        anyPt = [r, c];
       }
     }
   }
   return (
-    bestPt ??
-    fallbackPt ?? [
-      Math.max(2, Math.min(GRID_SIZE - 3, ir + 10)),
-      Math.max(2, Math.min(GRID_SIZE - 3, ic - 10)),
+    intFarPt ??
+    intAnyPt ??
+    anyPt ?? [
+      Math.max(5, Math.min(GRID_SIZE - 6, ir + 10)),
+      Math.max(5, Math.min(GRID_SIZE - 6, ic - 10)),
     ]
   );
 }
@@ -180,12 +190,12 @@ function findRidgePrestage(
       const dist = Math.hypot(dr, dc);
       if (dist < 4.5 || dist > 13.0) continue;
       const align = (dr * wdr + dc * wdc) / dist;
-      if (align < 0.25) continue;
+      if (align < 0.55) continue;
       const sc =
-        align * 1.4 +
-        risk[idx] * 1.8 +
+        align * 2.2 +
+        risk[idx] * 1.6 +
         Math.max(0, buf.tpi[idx] / 25.0) * 0.9 -
-        Math.abs(dist - 8.5) * 0.08;
+        Math.abs(dist - 6.5) * 0.12;
       if (sc > bestSc) {
         bestSc = sc;
         bestPt = [r, c];
@@ -201,10 +211,10 @@ function fogCenterForStep(
   windFromDeg: number
 ): { step: number; cr: number; cc: number; rx: number; ry: number } {
   const [wdr, wdc] = windDirVec(windFromDeg);
-  const drift = 0.25 * step;
-  const cr = Math.max(8, Math.min(GRID_SIZE - 9, ignRc[0] + wdr * (6.0 + drift)));
-  const cc = Math.max(8, Math.min(GRID_SIZE - 9, ignRc[1] + wdc * (6.0 + drift)));
-  return { step, cr, cc, rx: 13.0, ry: 10.5 };
+  const drift = 0.22 * step;
+  const cr = Math.max(8, Math.min(GRID_SIZE - 9, ignRc[0] + wdr * (3.5 + drift)));
+  const cc = Math.max(8, Math.min(GRID_SIZE - 9, ignRc[1] + wdc * (3.5 + drift)));
+  return { step, cr, cc, rx: 16.5, ry: 14.0 };
 }
 
 function anchorBonus(r: number, c: number, buf: MissionBuffers, state: Uint8Array): number {
@@ -275,9 +285,9 @@ function runStrategy(
     const idx = rr * GRID_SIZE + cc;
     state[idx] = STATE_BURNING;
     burnedAt[idx] = 0.0;
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 8; k++) {
       const [dr, dc, , udr, udc] = NEIGHBORS_8[k];
-      if (udr * initWdr + udc * initWdc > 0.2) {
+      if (udr * initWdr + udc * initWdc >= 0.0) {
         const nr = rr + dr;
         const nc = cc + dc;
         if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
@@ -527,20 +537,22 @@ function runStrategy(
             const nc = bc + NEIGHBORS_8[k][1];
             if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
             const nidx = nr * GRID_SIZE + nc;
-            if (seen[nidx] || state[nidx] !== STATE_UNBURNED || buf.barrierMask[nidx] > 0) continue;
+            if (seen[nidx] || (state[nidx] !== STATE_UNBURNED && state[nidx] !== STATE_BURNING) || buf.barrierMask[nidx] > 0) continue;
             seen[nidx] = 1;
             const dist = Math.hypot(nr - crw.r, nc - crw.c);
             const rDist = Math.hypot(nr - ir, nc - ic) + 1e-4;
             const align = ((nr - ir) * wdr + (nc - ic) * wdc) / rDist;
+            const isBurning = state[nidx] === STATE_BURNING ? 1.5 : 0.4;
             let dupPen = 0;
-            for (const [rr, cc] of reserved) if (Math.hypot(nr - rr, nc - cc) < 2.8) dupPen = 3.0;
+            for (const [rr, cc] of reserved) if (Math.hypot(nr - rr, nc - cc) < 2.5) dupPen = 6.5;
             const sc =
-              riskScore[nidx] * 2.2 +
-              Math.max(0, buf.slope[nidx] / 45.0) * 0.65 +
-              Math.max(0, align) * 1.45 +
+              riskScore[nidx] * 2.3 +
+              Math.max(0, buf.slope[nidx] / 45.0) * 0.7 +
+              Math.max(0, align) * 2.4 +
+              isBurning +
               anchorBonus(nr, nc, buf, state) +
-              (buf.priorityMask[nidx] > 0 ? 1.4 : 0) -
-              dist * 0.06 -
+              (buf.priorityMask[nidx] > 0 ? 1.15 : 0) -
+              dist * 0.11 -
               dupPen;
             if (sc > bestSc) {
               bestSc = sc;
@@ -562,7 +574,7 @@ function runStrategy(
               if (state[idx] !== STATE_UNBURNED || buf.barrierMask[idx] > 0) continue;
               const dist = Math.hypot(r - crw.r, c - crw.c);
               let dupPen = 0;
-              for (const [rr, cc] of reserved) if (Math.hypot(r - rr, c - cc) < 2.8) dupPen = 3.0;
+              for (const [rr, cc] of reserved) if (Math.hypot(r - rr, c - cc) < 3.2) dupPen = 12.0;
               const sc =
                 riskScore[idx] * 2.2 +
                 anchorBonus(r, c, buf, state) +
@@ -582,7 +594,18 @@ function runStrategy(
           const [tr, tc] = targetRc;
           const tIdx = tr * GRID_SIZE + tc;
           const hasAnchor = anchorBonus(tr, tc, buf, state) > 0;
-          if (params.enableBackburn && buf.priorityMask[tIdx] === 0 && buf.tpi[tIdx] > 4.0 && params.windSpeedKmh >= 20.0) {
+          const tAlign = ((tr - ir) * wdr + (tc - ic) * wdc) / (Math.hypot(tr - ir, tc - ic) + 1e-4);
+          if (
+            !fogPrior &&
+            params.enableBackburn &&
+            buf.priorityMask[tIdx] === 0 &&
+            buf.tpi[tIdx] > 7.5 &&
+            tAlign > 0.35 &&
+            buf.roadCost[tIdx] > 1.2 &&
+            params.windSpeedKmh >= 20.0 &&
+            params.windSpeedKmh <= 42.0 &&
+            buf.slope[tIdx] < 24.0
+          ) {
             actionKind = 'backburn';
           } else if (buf.roadCost[tIdx] <= 1.2) {
             actionKind = 'wetline';
@@ -623,7 +646,8 @@ function runStrategy(
                 [-pdr, -pdc],
               ];
         let placedAny = false;
-        for (const [odr, odc] of segOffsets) {
+        for (let segI = 0; segI < segOffsets.length; segI++) {
+          const [odr, odc] = segOffsets[segI];
           const pr = Math.max(0, Math.min(GRID_SIZE - 1, tr + odr));
           const pc = Math.max(0, Math.min(GRID_SIZE - 1, tc + odc));
           const pidx = pr * GRID_SIZE + pc;
@@ -634,25 +658,27 @@ function runStrategy(
             barrierAt[pidx] = tMin;
             barrierType[pidx] = 3;
             bbCells++;
-            const escP =
-              0.04 +
-              (params.windSpeedKmh >= 30 ? 0.14 : 0) +
-              (curRh < 32 ? 0.1 : 0) +
-              (buf.slope[pidx] >= 20 ? 0.06 : 0);
-            if (crn.bb[step * CELL_COUNT + pidx] < escP) {
-              for (let ek = 0; ek < 4; ek++) {
-                const nr = pr + NEIGHBORS_8[ek][0];
-                const nc = pc + NEIGHBORS_8[ek][1];
-                if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
-                  const nidx = nr * GRID_SIZE + nc;
-                  if (state[nidx] === STATE_UNBURNED && buf.barrierMask[nidx] === 0) {
-                    state[nidx] = STATE_BURNING;
-                    burnedAt[nidx] = tMin;
-                    backburnEscapes++;
-                    if (bbEvents.length < 40) {
-                      bbEvents.push({ step, minute: tMin, rc: [nr, nc], crew_id: crw.id, reason: 'controlled_burnout_breach' });
+            if (segI === 0) {
+              const escP =
+                0.02 +
+                (params.windSpeedKmh >= 30 ? 0.04 : 0) +
+                (curRh < 35 ? 0.04 : 0) +
+                (buf.slope[pidx] >= 18 ? 0.04 : 0);
+              if (crn.bb[step * CELL_COUNT + pidx] < escP) {
+                for (let ek = 0; ek < 4; ek++) {
+                  const nr = pr + NEIGHBORS_8[ek][0];
+                  const nc = pc + NEIGHBORS_8[ek][1];
+                  if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+                    const nidx = nr * GRID_SIZE + nc;
+                    if (state[nidx] === STATE_UNBURNED && buf.barrierMask[nidx] === 0) {
+                      state[nidx] = STATE_BURNING;
+                      burnedAt[nidx] = tMin;
+                      backburnEscapes++;
+                      if (bbEvents.length < 40) {
+                        bbEvents.push({ step, minute: tMin, rc: [nr, nc], crew_id: crw.id, reason: 'controlled_burnout_breach' });
+                      }
+                      break;
                     }
-                    break;
                   }
                 }
               }
@@ -673,7 +699,14 @@ function runStrategy(
           crw.cargo--;
           crw.actions++;
           const tIdx = tr * GRID_SIZE + tc;
-          crw.cooldown = actionKind === 'backburn' || (actionKind === 'firebreak' && buf.slope[tIdx] >= 22) ? 1 : 0;
+          crw.cooldown =
+            strategy === 'naive'
+              ? buf.fuelLoad[tIdx] >= 0.72
+                ? 1
+                : 0
+              : actionKind === 'backburn' || (actionKind === 'firebreak' && buf.slope[tIdx] >= 28)
+              ? 1
+              : 0;
           crw.status = 'suppressing';
         } else {
           crw.status = 'moving';
@@ -743,10 +776,10 @@ function runStrategy(
         if (crn.ign[crnBase + ni] < Math.min(0.92, pIgn)) newIgn.push(nidx);
       }
 
-      if (params.spottingMult > 0 && params.windSpeedKmh >= 22 && burnAge[i] === 1) {
-        let pSpot = 0.025 * buf.fuelLoad[i] * ((params.windSpeedKmh - 18) / 28) * params.spottingMult;
-        if (curRh < 36) pSpot *= 1.3;
-        if (crn.spot[step * CELL_COUNT + i] < Math.min(0.24, pSpot)) {
+      if (params.spottingMult > 0 && params.windSpeedKmh >= 20 && burnAge[i] === 1) {
+        let pSpot = 0.042 * buf.fuelLoad[i] * ((params.windSpeedKmh - 16) / 26) * params.spottingMult;
+        if (curRh < 38) pSpot *= 1.3;
+        if (crn.spot[step * CELL_COUNT + i] < Math.min(0.28, pSpot)) {
           const hop = crn.hop[step * CELL_COUNT + i];
           const sr = r + Math.round(hop * wdr);
           const sc = c + Math.round(hop * wdc);
