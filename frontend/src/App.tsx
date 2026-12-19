@@ -67,6 +67,7 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isLoadingSector, setIsLoadingSector] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [focusedCell, setFocusedCell] = useState<[number, number] | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
   const reqIdRef = useRef<number>(0);
@@ -205,6 +206,7 @@ export function App() {
     setManualBarrier(new Array(CELL_COUNT).fill(0));
     setIgnitionPoints([data.default_ignition]);
     setRoutes(null);
+    setFocusedCell(null);
     setCurrentMinute(MAX_MINUTES);
     setIsPlaying(false);
     setIsLoadingSector(false);
@@ -455,6 +457,7 @@ export function App() {
             windShiftStep={params.windShiftStep}
             windVeerDeg={params.windVeerDeg}
             routes={routes}
+            focusedCell={focusedCell}
             currentMinute={currentMinute}
             basemapMode={basemapMode}
             layerMode={layerMode}
@@ -506,6 +509,7 @@ export function App() {
           ppoMeta={bootstrap.ppo_weights?.training_metrics ?? null}
           isLoadingSector={isLoadingSector}
           onTogglePrestage={() => handleUpdateParam('crew2RidgePrestage', !params.crew2RidgePrestage)}
+          onFocusCell={(rc) => setFocusedCell(rc)}
         />
       </main>
     </div>

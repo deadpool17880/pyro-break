@@ -440,6 +440,40 @@ def compute_risk_score(
     return np.where(barrier_mask > 0, 0.0, np.clip(raw, 0.0, 1.0)).astype(np.float32)
 
 
+def _compute_firms_validation(
+    elev_m: np.ndarray,
+    slope_deg: np.ndarray,
+    aspect_rad: np.ndarray,
+    bounds: dict[str, float],
+    hotspots: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Cross-check bundled NASA FIRMS VIIRS hotspots against DEM slope & solar exposure risk proxy."""
+    if not hotspots:
+        return {"matched_hotspots": 0, "mean_slope_deg": 0.0, "mean_elev_m": 0.0, "mean_risk_proxy": 0.0}
+    slopes: list[float] = []
+    elevs: list[float] = []
+    risks: list[float] = []
+    h, w = elev_m.shape
+    sw_rad = math.radians(225.0)
+    for hs in hotspots:
+        r, c = latlon_to_global_rc(float(hs["lat"]), float(hs["lon"]), bounds, (h, w))
+        el = float(elev_m[r, c])
+        sl = float(slope_deg[r, c])
+        asp = float(aspect_rad[r, c])
+        sw = math.cos(asp - sw_rad)
+        rp = min(1.0, max(0.0, 0.45 * (1.0 - max(0.0, el - 1000.0) / 2200.0) + 0.35 * min(1.0, sl / 38.0) + 0.20 * (0.5 + 0.5 * sw)))
+        slopes.append(sl)
+        elevs.append(el)
+        risks.append(rp)
+    return {
+        "matched_hotspots": len(hotspots),
+        "mean_slope_deg": round(sum(slopes) / len(slopes), 1),
+        "mean_elev_m": round(sum(elevs) / len(elevs), 1),
+        "mean_risk_proxy": round(sum(risks) / len(risks), 3),
+        "note": "Regional 375m VIIRS validation points against 100m DEM slope/aspect exposure (does not imply native 100m satellite fuel precision).",
+    }
+
+
 def build_data_provenance(is_synthetic_fallback: bool = False) -> dict[str, Any]:
     """Report ./raw/ and ./data/raw/ ingestion vs bundled offline Nilgiris dataset + caveats."""
     store = get_store()
@@ -489,6 +523,9 @@ def build_data_provenance(is_synthetic_fallback: bool = False) -> dict[str, Any]
             "firms_dropped_invalid": store.firms_stats["dropped_invalid"],
             "dem_native_shape": list(store.elev_m.shape),
         },
+        "firms_validation": _compute_firms_validation(
+            store.elev_m, store.slope_deg, store.aspect_rad, store.bounds, store.firms_hotspots
+        ),
         "caveats": NILGIRIS_CAVEATS,
     }
 

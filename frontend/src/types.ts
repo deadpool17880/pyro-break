@@ -78,6 +78,13 @@ export interface DataProvenance {
     firms_dropped_invalid: number;
     dem_native_shape: number[];
   };
+  firms_validation?: {
+    matched_hotspots: number;
+    mean_slope_deg: number;
+    mean_elev_m: number;
+    mean_risk_proxy: number;
+    note?: string;
+  };
   caveats: string[];
 }
 

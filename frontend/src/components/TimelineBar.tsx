@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { Play, Pause, RotateCcw, Wind } from 'lucide-react';
-import { MAX_MINUTES } from '../engine/firePhysics';
+import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Wind } from 'lucide-react';
+import { DT_MIN, MAX_MINUTES } from '../engine/firePhysics';
 import { MagneticButton } from './MotionUI';
 
 interface TimelineBarProps {
@@ -47,27 +47,51 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
         <span>{isPlaying ? 'Pause' : 'Play'}</span>
       </MagneticButton>
 
-      <MagneticButton
-        type="button"
-        className="timeline-btn icon-only"
-        onClick={onReset}
-        title="Restart 10-min simulation playback from T+0m"
-        aria-label="Restart simulation"
-      >
-        <RotateCcw size={14} />
-      </MagneticButton>
+      <div className="timeline-step-group">
+        <button
+          type="button"
+          className="timeline-btn icon-only"
+          onClick={() => onChangeMinute(Math.max(0, currentMinute - DT_MIN))}
+          disabled={currentMinute <= 0}
+          title="Step back 10 minutes"
+          aria-label="Step back 10 minutes"
+        >
+          <ChevronLeft size={14} />
+        </button>
+        <button
+          type="button"
+          className="timeline-btn icon-only"
+          onClick={() => onChangeMinute(Math.min(MAX_MINUTES, currentMinute + DT_MIN))}
+          disabled={currentMinute >= MAX_MINUTES}
+          title="Step forward 10 minutes"
+          aria-label="Step forward 10 minutes"
+        >
+          <ChevronRight size={14} />
+        </button>
+        <MagneticButton
+          type="button"
+          className="timeline-btn icon-only"
+          onClick={onReset}
+          title="Restart 10-min simulation playback from T+0m"
+          aria-label="Restart simulation"
+        >
+          <RotateCcw size={13} />
+        </MagneticButton>
+      </div>
 
       <div className="timeline-slider-wrap">
         <div className="timeline-track-host">
           {shiftPct >= 0 && (
-            <div
+            <button
+              type="button"
               className={`wind-shift-marker ${isShifted ? 'active' : ''}`}
               style={{ left: `${shiftPct}%` }}
-              title={`Mid-run wind shift at T+${shiftMin}m (+${windVeerDeg}° veer & drying)`}
+              onClick={() => onChangeMinute(shiftMin)}
+              title={`Jump to mid-run wind shift at T+${shiftMin}m (+${windVeerDeg}° veer & drying)`}
             >
               <Wind size={9} />
               <span>Shift {shiftMin}m</span>
-            </div>
+            </button>
           )}
           <input
             ref={sliderRef}

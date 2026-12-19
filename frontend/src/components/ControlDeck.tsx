@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CloudFog, Flame, Globe, Info, Layers, RotateCcw, Sliders, Truck, Wind } from 'lucide-react';
+import { ChevronDown, ChevronUp, CloudFog, Flame, Globe, Info, Layers, RotateCcw, Sliders, Truck, Wind } from 'lucide-react';
 import {
   ActionMode,
   BasemapMode,
@@ -130,6 +130,7 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
   onClearManualEdits,
 }) => {
   const [tab, setTab] = useState<'elements' | 'tactics' | 'layers'>('elements');
+  const [showCaveats, setShowCaveats] = useState<boolean>(false);
 
   return (
     <aside className="control-deck" aria-label="Wildfire simulation and element controls">
@@ -537,9 +538,20 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
 
       {provenance && (
         <div className="panel-section provenance-card">
-          <div className="section-title">
-            <Info size={12} className="icon-cyan" />
-            <span>Data &amp; Nilgiris Caveats</span>
+          <div className="section-title-row">
+            <div className="section-title">
+              <Info size={12} className="icon-cyan" />
+              <span>Data &amp; Nilgiris Caveats</span>
+            </div>
+            <button
+              type="button"
+              className="mini-ghost-btn"
+              onClick={() => setShowCaveats((v) => !v)}
+              aria-expanded={showCaveats}
+            >
+              {showCaveats ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+              <span>{showCaveats ? 'Hide' : 'Details'}</span>
+            </button>
           </div>
           <div className="prov-status">
             <span className="prov-pill">{provenance.status.replace(/_/g, ' ')}</span>
@@ -548,6 +560,26 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
           <p className="prov-note">
             Proxy fuel classes do not isolate Shola vs. plantations; roads set crew cost (not auto firebreaks); ERA5/VIIRS remain regional forcing.
           </p>
+          {showCaveats && (
+            <div className="prov-details handoff-fade">
+              {provenance.firms_validation && (
+                <div className="prov-firms">
+                  <strong>FIRMS Validation ({provenance.firms_validation.matched_hotspots} pts):</strong>{' '}
+                  elev {provenance.firms_validation.mean_elev_m}m · slope {provenance.firms_validation.mean_slope_deg}° · proxy risk{' '}
+                  {provenance.firms_validation.mean_risk_proxy}
+                </div>
+              )}
+              <div className="prov-clean">
+                Cleaning: {provenance.cleaning.firms_valid_rows}/{provenance.cleaning.firms_raw_rows} FIRMS valid ·{' '}
+                {provenance.cleaning.firms_dropped_dupes} dupes removed · DEM {provenance.cleaning.dem_native_shape.join('×')}
+              </div>
+              <ul className="prov-caveat-list">
+                {provenance.caveats.map((c, idx) => (
+                  <li key={idx}>{c}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 

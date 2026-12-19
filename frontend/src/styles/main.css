@@ -2154,3 +2154,109 @@ input[type='range']:focus-visible {
 .nowrap {
   white-space: nowrap;
 }
+
+/* ============================================================
+   Mission 01 Refinement Styles (Step Buttons, Dots, Focus Ring)
+   ============================================================ */
+.timeline-step-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.24rem;
+}
+.timeline-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+button.wind-shift-marker {
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+button.wind-shift-marker:hover {
+  transform: translateX(-50%) scale(1.06);
+  border-color: var(--accent-cyan);
+}
+.prov-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  margin-block-start: 0.28rem;
+  padding-block-start: 0.32rem;
+  border-block-start: 1px dashed var(--border-subtle);
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+}
+.prov-firms,
+.prov-clean {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--accent-cyan);
+}
+.prov-caveat-list {
+  margin: 0;
+  padding-inline-start: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  line-height: 1.35;
+}
+.bench-subfoot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding-block-start: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--text-secondary);
+}
+.mc-sample-dot {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  opacity: 0.68;
+  pointer-events: none;
+}
+button.rationale-card.interactive {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s var(--ease-spring);
+}
+button.rationale-card.interactive:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(21, 31, 46, 0.92);
+  transform: translateY(-1px);
+}
+.focus-ping-ring {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid #22d3ee;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.85);
+  animation: focusPulse 1.5s ease-out infinite;
+  pointer-events: none;
+}
+.focus-ping-tag {
+  position: absolute;
+  transform: translate(-50%, -22px);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(2, 6, 23, 0.92);
+  border: 1px solid #22d3ee;
+  color: #67e8f9;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@keyframes focusPulse {
+  0% { transform: translate(-50%, -50%) scale(0.7); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1.65); opacity: 0.15; }
+}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import io
 import json
 from contextlib import asynccontextmanager
@@ -171,26 +170,6 @@ def bootstrap() -> dict[str, Any]:
         else {"reserves": [], "waterbodies": [], "waterways": []}
     )
 
-    firms_path = DATA_DIR / "fire" / "firms_viirs_sample_schema.csv"
-    firms_hotspots: list[dict[str, Any]] = []
-    if firms_path.exists():
-        with firms_path.open("r", encoding="utf-8") as fh:
-            for idx, row in enumerate(csv.DictReader(fh), start=1):
-                firms_hotspots.append(
-                    {
-                        "id": f"VIIRS-{idx:02d}",
-                        "lat": float(row["latitude"]),
-                        "lon": float(row["longitude"]),
-                        "bright_ti4": float(row.get("bright_ti4", 330.0)),
-                        "scan": float(row.get("scan", 0.39)),
-                        "track": float(row.get("track", 0.36)),
-                        "frp": float(row.get("frp", 12.0)),
-                        "acq_date": row.get("acq_date", ""),
-                        "acq_time": row.get("acq_time", ""),
-                        "confidence": row.get("confidence", "n"),
-                    }
-                )
-
     return {
         "nilgiris_bounds": store.bounds,
         "sectors": CURATED_SECTORS,
@@ -200,7 +179,7 @@ def bootstrap() -> dict[str, Any]:
         "reserves": reserves_water.get("reserves", []),
         "waterbodies": reserves_water.get("waterbodies", []),
         "waterways": reserves_water.get("waterways", []),
-        "firms_hotspots": firms_hotspots,
+        "firms_hotspots": store.firms_hotspots,
         "default_sector": sector_data,
         "ppo_weights": ppo_weights,
         "data_provenance": build_data_provenance(is_synthetic_fallback=False),
@@ -267,39 +246,8 @@ def run_optimize(req: OptimizeRequest) -> dict[str, Any]:
     return {**opt, "routes": routes}
 
 
-@app.post("/api/mission/benchmark")
-def run_mission_benchmark(req: MissionBenchmarkRequest) -> dict[str, Any]:
-    sec = extract_sector(req.center_lat, req.center_lon, req.sector_id)
-    ign = (
-        (
-            max(0, min(GRID_SIZE - 1, int(req.ignition_rc[0]))),
-            max(0, min(GRID_SIZE - 1, int(req.ignition_rc[1]))),
-        )
-        if req.ignition_rc
-        else tuple(sec["default_ignition"])
-    )
-    return benchmark_mission(
-        sec,
-        seed=req.seed,
-        mc_runs=req.mc_runs,
-        ignition_rc=ign,
-        wind_speed_kmh=req.wind_speed_kmh,
-        wind_from_deg=req.wind_from_deg,
-        rel_humidity_pct=req.rel_humidity_pct,
-        wind_shift_step=req.wind_shift_step,
-        wind_veer_deg=req.wind_veer_deg,
-        moisture_drop=req.moisture_drop,
-        spotting_mult=req.spotting_mult,
-        fog_occlusion=req.fog_occlusion,
-        n_crews=req.n_crews,
-        crew_capacity=req.crew_capacity,
-        crew2_ridge_prestage=req.crew2_ridge_prestage,
-        enable_backburn=req.enable_backburn,
-    )
-
-
-@app.post("/api/mission/brief")
-def export_mission_brief(req: MissionBenchmarkRequest) -> JSONResponse:
+def _run_benchmark_for_request(req: MissionBenchmarkRequest) -> tuple[dict[str, Any], tuple[int, int], dict[str, Any]]:
+    """Shared sector extraction + identical-seed benchmark helper."""
     sec = extract_sector(req.center_lat, req.center_lon, req.sector_id)
     ign = (
         (
@@ -327,6 +275,18 @@ def export_mission_brief(req: MissionBenchmarkRequest) -> JSONResponse:
         crew2_ridge_prestage=req.crew2_ridge_prestage,
         enable_backburn=req.enable_backburn,
     )
+    return sec, ign, bm
+
+
+@app.post("/api/mission/benchmark")
+def run_mission_benchmark(req: MissionBenchmarkRequest) -> dict[str, Any]:
+    _sec, _ign, bm = _run_benchmark_for_request(req)
+    return bm
+
+
+@app.post("/api/mission/brief")
+def export_mission_brief(req: MissionBenchmarkRequest) -> JSONResponse:
+    sec, ign, bm = _run_benchmark_for_request(req)
     brief = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "mission": "Ooty Hacks 2026 — Mission 01: The Fireline (Pyro-Break)",

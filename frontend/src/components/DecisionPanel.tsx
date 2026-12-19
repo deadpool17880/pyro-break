@@ -35,6 +35,7 @@ interface DecisionPanelProps {
   ppoMeta: PPOWeightsPayload['training_metrics'] | null;
   isLoadingSector?: boolean;
   onTogglePrestage: () => void;
+  onFocusCell?: (rc: [number, number]) => void;
 }
 
 export const DecisionPanel: React.FC<DecisionPanelProps> = ({
@@ -50,6 +51,7 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
   ppoMeta,
   isLoadingSector = false,
   onTogglePrestage,
+  onFocusCell,
 }) => {
   const activeStep = Math.max(1, Math.min(36, Math.round(currentMinute / 10) || 1));
 
@@ -280,6 +282,15 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
             </tbody>
           </table>
         </div>
+        <div className="bench-subfoot">
+          <span>
+            Travel: Base <strong>0km</strong> · Naive <strong>{(mNaive.total_travel_m / 1000).toFixed(1)}km</strong> · PB{' '}
+            <strong className="accent-emerald">{(mPB.total_travel_m / 1000).toFixed(1)}km</strong>
+          </span>
+          <span>
+            Cuts: Nv <strong>{mNaive.resources_used}</strong> · PB <strong>{mPB.resources_used}</strong>
+          </span>
+        </div>
       </div>
 
       {/* 360-Min Burn Trajectory with Wind Shift Marker */}
@@ -364,6 +375,14 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
                   </span>
                 </div>
                 <div className="mc-track">
+                  {band.samples.map((sv, sIdx) => (
+                    <span
+                      key={sIdx}
+                      className="mc-sample-dot"
+                      style={{ left: `${Math.min(99, (sv / mcMax) * 100)}%`, backgroundColor: color }}
+                      title={`Run #${sIdx + 1}: ${sv} ha`}
+                    />
+                  ))}
                   <div
                     className="mc-range"
                     style={{ left: `${leftPct}%`, width: `${widthPct}%`, backgroundColor: color }}
@@ -391,7 +410,13 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
         {stepRationale.items.length > 0 ? (
           <div className="rationale-list">
             {stepRationale.items.map((item, idx) => (
-              <div key={`${item.crew_id}-${item.step}-${idx}`} className="rationale-card">
+              <button
+                key={`${item.crew_id}-${item.step}-${idx}`}
+                type="button"
+                className="rationale-card interactive"
+                onClick={() => onFocusCell?.(item.target_rc)}
+                title={`Click to locate Crew ${item.crew_id} target [${item.target_rc[0]}, ${item.target_rc[1]}] on map`}
+              >
                 <div className="rat-head">
                   <span className={`truck-badge status-${item.status}`}>C{item.crew_id}</span>
                   <span className="rat-target">
@@ -406,7 +431,7 @@ export const DecisionPanel: React.FC<DecisionPanelProps> = ({
                   {item.fog_prior && <span className="badge-fog">Fog Prior</span>}
                 </div>
                 <div className="rat-reason">{item.reason}</div>
-              </div>
+              </button>
             ))}
           </div>
         ) : (

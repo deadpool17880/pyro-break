@@ -47,6 +47,7 @@ interface NilgirisMapProps {
   windShiftStep: number;
   windVeerDeg: number;
   routes: RouteData | null;
+  focusedCell?: [number, number] | null;
   currentMinute: number;
   basemapMode: BasemapMode;
   layerMode: MapLayerMode;
@@ -211,6 +212,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
   windShiftStep,
   windVeerDeg,
   routes,
+  focusedCell,
   currentMinute,
   basemapMode,
   layerMode,
@@ -1012,7 +1014,27 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
         }
       }
     }
-  }, [sector, ignitionPoints, optimization, benchmark, activeStrategy, fogOcclusion, currentMinute, routes, showRoutes, showRidges, showPriorityWui]);
+
+    if (focusedCell) {
+      const fPt = cellToLatLng(sector, focusedCell[0], focusedCell[1]);
+      L.marker(fPt, {
+        interactive: false,
+        icon: L.divIcon({
+          className: 'focus-ping-wrap',
+          html: `<div class="focus-ping-ring"></div><span class="focus-ping-tag">[${focusedCell[0]},${focusedCell[1]}]</span>`,
+          iconSize: [0, 0],
+        }),
+      }).addTo(group);
+    }
+  }, [sector, ignitionPoints, optimization, benchmark, activeStrategy, fogOcclusion, currentMinute, routes, showRoutes, showRidges, showPriorityWui, focusedCell]);
+
+  // Smooth pan when clicking a Dispatch Rationale target cell
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusedCell) return;
+    const fPt = cellToLatLng(sector, focusedCell[0], focusedCell[1]);
+    map.panTo(fPt, { animate: true, duration: 0.35 });
+  }, [focusedCell, sector]);
 
   const effectiveWindFrom =
     windShiftStep > 0 && currentMinute >= windShiftStep * 10
