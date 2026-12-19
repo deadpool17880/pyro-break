@@ -16,11 +16,13 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 
+from backend.mission_sim import benchmark_mission
 from backend.nilgiris_data import (
     CURATED_SECTORS,
     DATA_DIR,
     DISPATCH_HUBS,
     GRID_SIZE,
+    build_data_provenance,
     compute_dispatch_and_evacuation,
     extract_sector,
     get_store,
@@ -75,8 +77,32 @@ class OptimizeRequest(BaseModel):
     slope_mult: float = 1.0
     spotting_mult: float = 1.0
     n_trucks: int = 3
-    lead_time_min: float = 18.0
+    lead_time_min: float = 20.0
     action_mode: str = "auto"
+    wind_shift_step: int = 12
+    wind_veer_deg: float = 55.0
+    moisture_drop: float = 0.14
+
+
+class MissionBenchmarkRequest(BaseModel):
+    center_lat: float
+    center_lon: float
+    sector_id: str | None = None
+    ignition_rc: list[int] | None = None
+    seed: int = 42
+    mc_runs: int = 12
+    wind_speed_kmh: float = 28.0
+    wind_from_deg: float = 225.0
+    rel_humidity_pct: float = 36.0
+    wind_shift_step: int = 12
+    wind_veer_deg: float = 55.0
+    moisture_drop: float = 0.14
+    spotting_mult: float = 1.0
+    fog_occlusion: bool = False
+    n_crews: int = 3
+    crew_capacity: int = 4
+    crew2_ridge_prestage: bool = False
+    enable_backburn: bool = True
 
 
 def _synthesize_fallback_tile(z: int, x: int, y: int) -> bytes:
@@ -175,7 +201,13 @@ def bootstrap() -> dict[str, Any]:
         "firms_hotspots": firms_hotspots,
         "default_sector": sector_data,
         "ppo_weights": ppo_weights,
+        "data_provenance": build_data_provenance(is_synthetic_fallback=False),
     }
+
+
+@app.get("/api/data/provenance")
+def get_data_provenance() -> dict[str, Any]:
+    return build_data_provenance(is_synthetic_fallback=False)
 
 
 @app.get("/api/sector")
@@ -223,11 +255,45 @@ def run_optimize(req: OptimizeRequest) -> dict[str, Any]:
         dryness_mult=req.dryness_mult,
         slope_mult=req.slope_mult,
         spotting_mult=req.spotting_mult,
+        wind_shift_step=req.wind_shift_step,
+        wind_veer_deg=req.wind_veer_deg,
+        moisture_drop=req.moisture_drop,
     )
     burned_grid = np.array(opt["contained_burned_at"], dtype=np.float32).reshape(GRID_SIZE, GRID_SIZE)
     bar_cells = [cell for seg in opt["segments"] for cell in seg["cells"]]
     routes = compute_dispatch_and_evacuation(sec["bounds"], ign, bar_cells, burned_grid)
     return {**opt, "routes": routes}
+
+
+@app.post("/api/mission/benchmark")
+def run_mission_benchmark(req: MissionBenchmarkRequest) -> dict[str, Any]:
+    sec = extract_sector(req.center_lat, req.center_lon, req.sector_id)
+    ign = (
+        (
+            max(0, min(GRID_SIZE - 1, int(req.ignition_rc[0]))),
+            max(0, min(GRID_SIZE - 1, int(req.ignition_rc[1]))),
+        )
+        if req.ignition_rc
+        else tuple(sec["default_ignition"])
+    )
+    return benchmark_mission(
+        sec,
+        seed=req.seed,
+        mc_runs=req.mc_runs,
+        ignition_rc=ign,
+        wind_speed_kmh=req.wind_speed_kmh,
+        wind_from_deg=req.wind_from_deg,
+        rel_humidity_pct=req.rel_humidity_pct,
+        wind_shift_step=req.wind_shift_step,
+        wind_veer_deg=req.wind_veer_deg,
+        moisture_drop=req.moisture_drop,
+        spotting_mult=req.spotting_mult,
+        fog_occlusion=req.fog_occlusion,
+        n_crews=req.n_crews,
+        crew_capacity=req.crew_capacity,
+        crew2_ridge_prestage=req.crew2_ridge_prestage,
+        enable_backburn=req.enable_backburn,
+    )
 
 
 if FRONTEND_DIST.exists():

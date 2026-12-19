@@ -111,7 +111,7 @@ def compute_cell_deploy_time(
     road_bonus = max(0.0, 2.5 - float(road_dist[r, c]) * 0.8) if action_type == ACTION_WETLINE else max(
         0.0, 1.5 - float(road_dist[r, c]) * 0.5
     )
-    return max(6.0, base_lead_time_min + offset + slope_pen - road_bonus)
+    return max(10.0, base_lead_time_min + offset + slope_pen - road_bonus)
 
 
 def simulate_fire(
@@ -125,17 +125,20 @@ def simulate_fire(
     wind_from_deg: float,
     rel_humidity_pct: float,
     barrier_grid: np.ndarray | None = None,
-    base_lead_time_min: float = 18.0,
-    max_minutes: float = 120.0,
-    dt_min: float = 3.0,
+    base_lead_time_min: float = 20.0,
+    max_minutes: float = 360.0,
+    dt_min: float = 10.0,
     road_mask: np.ndarray | None = None,
     ignition_points: list[tuple[int, int]] | None = None,
     temperature_c: float = 28.0,
     dryness_mult: float = 1.0,
     slope_mult: float = 1.0,
     spotting_mult: float = 1.0,
+    wind_shift_step: int = 12,
+    wind_veer_deg: float = 55.0,
+    moisture_drop: float = 0.14,
 ) -> dict[str, Any]:
-    """Run deterministic Rothermel-weighted 2D Cellular Automata wildfire spread."""
+    """Run deterministic Rothermel-weighted 2D Cellular Automata wildfire spread (64x64, 100m, 10-min)."""
     h, w = elev_m.shape
     n = h * w
 
@@ -150,35 +153,39 @@ def simulate_fire(
     else:
         bar_f = np.zeros(n, dtype=np.uint8)
 
-    # Wind pushes fire opposite to meteorological wind_from_deg
-    push_deg = (wind_from_deg + 180.0) % 360.0
-    push_rad = math.radians(push_deg)
-    wind_dr = -math.cos(push_rad)
-    wind_dc = math.sin(push_rad)
+    # Precompute base wind components; dynamic shift veers wind & dries moisture at step >= wind_shift_step
+    def _wind_vec(wdeg: float) -> tuple[float, float]:
+        p_rad = math.radians((wdeg + 180.0) % 360.0)
+        return -math.cos(p_rad), math.sin(p_rad)
+
+    wind_dr, wind_dc = _wind_vec(wind_from_deg)
+    shifted_wind_dr, shifted_wind_dc = _wind_vec((wind_from_deg + wind_veer_deg) % 360.0)
     wind_ms = max(0.0, wind_speed_kmh / 3.6)
 
     # Global humidity + temperature modifier combined with cell-level NDVI dryness
     rh_norm = max(0.0, min(1.0, (rel_humidity_pct - 15.0) / 70.0))
+    shifted_rh = max(10.0, rel_humidity_pct - moisture_drop * 100.0)
+    shifted_rh_norm = max(0.0, min(1.0, (shifted_rh - 15.0) / 70.0))
     temp_factor = max(0.65, min(1.45, 0.72 + (temperature_c - 15.0) * 0.016))
 
-    # Precompute cell-level base rate of spread & deploy time
-    cell_ros = (
-        BASE_ROS[fuel_f]
-        * (1.0 - 0.52 * MOISTURE_DAMPING[fuel_f] * rh_norm)
-        * (0.65 + 0.75 * dry_f)
-        * temp_factor
-    )
-    # Paved road pixels (75m cell contains ~8m road strip) damp surface spread unless jumped by wind
-    if road_mask is not None:
-        rm_f = road_mask.reshape(-1) > 0
-        cell_ros = np.where(rm_f, cell_ros * 0.28, cell_ros)
-    else:
-        rm_f = rdist_f <= 0.01
-        cell_ros = np.where(rm_f, cell_ros * 0.28, cell_ros)
-    # Severe drought amplification when RH < 35%
-    if rel_humidity_pct < 35.0:
-        drought_boost = 1.0 + (35.0 - rel_humidity_pct) * 0.015
-        cell_ros = cell_ros * drought_boost
+    def _build_cell_ros(cur_rh_norm: float, cur_rh_pct: float, dry_add: float) -> np.ndarray:
+        eff_dry = np.clip(dry_f + dry_add, 0.0, 1.35)
+        ros_arr = (
+            BASE_ROS[fuel_f]
+            * (1.0 - 0.52 * MOISTURE_DAMPING[fuel_f] * cur_rh_norm)
+            * (0.65 + 0.75 * eff_dry)
+            * temp_factor
+        )
+        # OSM roads affect crew travel cost and modestly damp surface fuel continuity (NOT automatic firebreaks)
+        if road_mask is not None:
+            rm_f = road_mask.reshape(-1) > 0
+            ros_arr = np.where(rm_f, ros_arr * 0.78, ros_arr)
+        if cur_rh_pct < 35.0:
+            ros_arr = ros_arr * (1.0 + (35.0 - cur_rh_pct) * 0.015)
+        return ros_arr
+
+    cell_ros_pre = _build_cell_ros(rh_norm, rel_humidity_pct, 0.0)
+    cell_ros_post = _build_cell_ros(shifted_rh_norm, shifted_rh, moisture_drop)
 
     deploy_time = np.zeros(n, dtype=np.float32)
     if barrier_grid is not None:
@@ -207,21 +214,25 @@ def simulate_fire(
             active_list.append(idx)
 
     steps = int(round(max_minutes / dt_min))
-    spot_step_dr = int(round(2.0 * wind_dr))
-    spot_step_dc = int(round(2.0 * wind_dc))
-    mid_spot_dr = int(round(1.0 * wind_dr))
-    mid_spot_dc = int(round(1.0 * wind_dc))
-
     burn_curve: list[dict[str, float]] = [{"minute": 0.0, "burned_ha": round(len(active_list) * CELL_AREA_HA, 2)}]
+    spot_fires = 0
+    spot_fire_events: list[dict[str, Any]] = []
+    backburn_escapes = 0
+    backburn_escape_events: list[dict[str, Any]] = []
 
     for step in range(1, steps + 1):
         t_min = step * dt_min
+        shifted = wind_shift_step > 0 and step >= wind_shift_step
+        cur_wdr, cur_wdc = (shifted_wind_dr, shifted_wind_dc) if shifted else (wind_dr, wind_dc)
+        cur_rh_pct = shifted_rh if shifted else rel_humidity_pct
+        cell_ros = cell_ros_post if shifted else cell_ros_pre
+
         next_active: list[int] = []
         newly_burned: list[int] = []
 
         for idx in active_list:
             b_time = burned_at[idx]
-            if t_min - b_time <= 24.0:
+            if t_min - b_time <= 40.0:
                 next_active.append(idx)
             else:
                 continue
@@ -247,11 +258,24 @@ def simulate_fire(
                 btype = int(bar_f[nidx])
                 bar_mult = 1.0
                 if btype > 0 and t_min >= float(deploy_time[nidx]):
-                    if btype == ACTION_FIREBREAK or btype == ACTION_BACKBURN:
+                    if btype == ACTION_FIREBREAK:
                         continue
+                    elif btype == ACTION_BACKBURN:
+                        # Controlled burnout holds unless extreme wind + dry slope causes escape
+                        if wind_speed_kmh >= 34.0 and cur_rh_pct < 32.0 and float(slope_f[nidx]) >= 18.0:
+                            esc_hash = ((nr * 97 + nc * 53 + step * 29) % 100) / 100.0
+                            if esc_hash < 0.22:
+                                bar_mult = 0.25
+                                backburn_escapes += 1
+                                backburn_escape_events.append(
+                                    {"step": step, "minute": float(t_min), "rc": [nr, nc], "reason": "high_wind_slope_breach"}
+                                )
+                            else:
+                                continue
+                        else:
+                            continue
                     elif btype == ACTION_WETLINE:
-                        # Wetline blocks surface fire cleanly except severe dry Eucalyptus crown breakthrough
-                        if src_fuel == 3 and rel_humidity_pct < 34.0 and wind_speed_kmh > 34.0:
+                        if src_fuel == 3 and cur_rh_pct < 34.0 and wind_speed_kmh > 34.0:
                             bar_mult = 0.22
                         else:
                             bar_mult = 0.015
@@ -266,14 +290,13 @@ def simulate_fire(
                     if act1 and act2:
                         if b1 in (ACTION_FIREBREAK, ACTION_BACKBURN) or b2 in (ACTION_FIREBREAK, ACTION_BACKBURN):
                             continue
-                        if not (src_fuel == 3 and rel_humidity_pct < 34.0 and wind_speed_kmh > 34.0):
+                        if not (src_fuel == 3 and cur_rh_pct < 34.0 and wind_speed_kmh > 34.0):
                             continue
                         bar_mult *= 0.18
 
-                wind_align = unit_dr * wind_dr + unit_dc * wind_dc
-                # Elliptical Rothermel wind response: strong downwind run, moderate flanks, slow backing
+                wind_align = unit_dr * cur_wdr + unit_dc * cur_wdc
                 if wind_align >= 0.0:
-                    phi_wind = 1.0 + 0.16 * (wind_ms**1.45) * (wind_align**1.3)
+                    phi_wind = 1.0 + 0.11 * (wind_ms**1.35) * (wind_align**1.3)
                 else:
                     phi_wind = max(0.16, 1.0 - 0.72 * min(1.0, wind_ms / 8.0) * (-wind_align))
                 if abs(wind_align) < 0.35 and wind_ms > 2.0:
@@ -282,11 +305,11 @@ def simulate_fire(
                 dz = (float(elev_f[nidx]) - src_elev) * slope_mult
                 slope_tan = dz / (PIXEL_M * dist_mult)
                 if slope_tan >= 0.0:
-                    phi_slope = min(5.5, 1.0 + 2.8 * slope_tan + 3.6 * (slope_tan * slope_tan))
+                    phi_slope = min(4.8, 1.0 + 2.4 * slope_tan + 3.0 * (slope_tan * slope_tan))
                 else:
                     phi_slope = max(0.50, 1.0 + 0.75 * slope_tan)
 
-                ros = base * phi_wind * phi_slope * bar_mult
+                ros = base * phi_wind * phi_slope * bar_mult * 0.62
                 progress[nidx] += (ros * dt_min) / (PIXEL_M * dist_mult)
                 if progress[nidx] >= 1.0:
                     burned_at[nidx] = t_min
@@ -294,28 +317,26 @@ def simulate_fire(
                     if btype > 0 and t_min < float(deploy_time[nidx]):
                         overrun_count += 1
 
-            # Deterministic airborne ember spotting from Eucalyptus/Lantana under strong winds
+            # Deterministic airborne ember spotting (1–3 cells downwind)
             if (
                 spotting_mult > 0.0
-                and wind_speed_kmh >= 28.0
-                and src_fuel in (3, 4)
-                and (spot_step_dr != 0 or spot_step_dc != 0)
+                and wind_speed_kmh >= 24.0
+                and src_fuel in (2, 3, 4)
                 and abs(t_min - b_time - dt_min) < 0.1
             ):
-                spot_score = float(SPOTTING_PROB[src_fuel]) * float(dry_f[idx]) * ((wind_speed_kmh - 24.0) / 36.0) * spotting_mult
-                if rel_humidity_pct < 40.0:
+                spot_score = float(SPOTTING_PROB[src_fuel]) * float(dry_f[idx]) * ((wind_speed_kmh - 20.0) / 38.0) * spotting_mult
+                if cur_rh_pct < 40.0:
                     spot_score *= 1.25
-                # Deterministic pseudo-spatial trigger so UI slider updates never flicker
                 hash_val = ((r * 73 + c * 139 + step * 31) % 100) / 100.0
-                if spot_score > 0.14 and hash_val < min(0.55, spot_score):
-                    sr_t = r + spot_step_dr
-                    sc_t = c + spot_step_dc
-                    mr = r + mid_spot_dr
-                    mc = c + mid_spot_dc
+                if spot_score > 0.14 and hash_val < min(0.45, spot_score):
+                    hop = 1 + ((r * 17 + c * 29 + step * 7) % 3)  # 1–3 cells downwind
+                    sr_t = r + int(round(hop * cur_wdr))
+                    sc_t = c + int(round(hop * cur_wdc))
+                    mr = r + int(round(cur_wdr))
+                    mc = c + int(round(cur_wdc))
                     if 0 <= sr_t < h and 0 <= sc_t < w and 0 <= mr < h and 0 <= mc < w:
                         midx = mr * w + mc
                         sidx = sr_t * w + sc_t
-                        # Backburn eliminates ember spotting across its 2-cell shadow; active wetline damps spotting
                         mid_b = int(bar_f[midx])
                         tgt_b = int(bar_f[sidx])
                         blocked_by_backburn = mid_b == ACTION_BACKBURN and t_min >= float(deploy_time[midx])
@@ -327,14 +348,16 @@ def simulate_fire(
                             and progress[sidx] < 1.0
                             and cell_ros[sidx] > 0.0
                         ):
-                            progress[sidx] = max(progress[sidx], 0.85)
-                            if spot_score > 0.24 and wind_speed_kmh >= 36.0:
-                                progress[sidx] = 1.0
-                                burned_at[sidx] = t_min
-                                newly_burned.append(sidx)
+                            progress[sidx] = 1.0
+                            burned_at[sidx] = t_min
+                            newly_burned.append(sidx)
+                            spot_fires += 1
+                            spot_fire_events.append(
+                                {"step": step, "minute": float(t_min), "from_rc": [r, c], "to_rc": [sr_t, sc_t], "dist_cells": hop}
+                            )
 
         active_list = next_active + newly_burned
-        if step % 5 == 0 or step == steps:
+        if step % 3 == 0 or step == steps:
             burned_cells = int(np.sum(burned_at >= 0.0))
             burn_curve.append({"minute": float(t_min), "burned_ha": round(burned_cells * CELL_AREA_HA, 2)})
 
@@ -344,6 +367,10 @@ def simulate_fire(
         "burned_cells": int(np.sum(burned_grid >= 0.0)),
         "burned_ha": round(float(np.sum(burned_grid >= 0.0)) * CELL_AREA_HA, 2),
         "overrun_count": overrun_count,
+        "spot_fires": spot_fires,
+        "spot_fire_events": spot_fire_events[:60],
+        "backburn_escapes": backburn_escapes,
+        "backburn_escape_events": backburn_escape_events[:40],
         "burn_curve": burn_curve,
     }
 
@@ -420,5 +447,6 @@ def evaluate_metrics(
         "firebreak_m": int(round(action_counts["firebreak_cells"] * PIXEL_M)),
         "wetline_m": int(round(action_counts["wetline_cells"] * PIXEL_M)),
         "backburn_m": int(round(action_counts["backburn_cells"] * PIXEL_M)),
+        "ha_per_100m_line": round(rescued_ha / max(0.1, (total_bar_cells * PIXEL_M) / 100.0), 2),
         "by_fuel": by_fuel,
     }

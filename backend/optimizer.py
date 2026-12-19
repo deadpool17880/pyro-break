@@ -69,7 +69,7 @@ def infer_ppo_priors(
     rel_humidity_pct: float,
     base_lead_time_min: float,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Run 1 fast pure-NumPy forward pass of Maskable PPO -> (56x56 policy heatmap, 3x14x14 type prefs, value)."""
+    """Run 1 fast pure-NumPy forward pass of Maskable PPO -> (64x64 policy heatmap, 3x16x16 type prefs, value)."""
     layers, _ = get_ppo_model()
     empty_bar = np.zeros((GRID_SIZE, GRID_SIZE), dtype=np.uint8)
     mask, _ = compute_macro_action_mask(sec_arrays, baseline_burned_at, empty_bar, base_lead_time_min)
@@ -93,7 +93,7 @@ def infer_ppo_priors(
     h2 = _conv2d_relu(h1, layers["conv2.weight"], layers["conv2.bias"], dilation=2)
     h3 = _conv2d_relu(h2, layers["conv3.weight"], layers["conv3.bias"], dilation=1)
 
-    # AvgPool2d(kernel_size=4, stride=4) -> (12, 14, 14)
+    # AvgPool2d(kernel_size=4, stride=4) -> (12, 16, 16)
     hm = h3.reshape(h3.shape[0], MACRO_DIM, 4, MACRO_DIM, 4).mean(axis=(2, 4))
     hm_flat = hm.reshape(h3.shape[0], MACRO_DIM * MACRO_DIM)
 
@@ -270,6 +270,9 @@ def optimize_containment(
     dryness_mult: float = 1.0,
     slope_mult: float = 1.0,
     spotting_mult: float = 1.0,
+    wind_shift_step: int = 12,
+    wind_veer_deg: float = 55.0,
+    moisture_drop: float = 0.14,
 ) -> dict[str, Any]:
     """Run Maskable PPO inference + Evolutionary Isochrone-Ridge Search in Python."""
     t0 = time.perf_counter()
@@ -309,6 +312,9 @@ def optimize_containment(
         dryness_mult=dryness_mult,
         slope_mult=slope_mult,
         spotting_mult=spotting_mult,
+        wind_shift_step=wind_shift_step,
+        wind_veer_deg=wind_veer_deg,
+        moisture_drop=moisture_drop,
     )
     base_burned_at = base_res["burned_at"]
 
@@ -334,7 +340,7 @@ def optimize_containment(
             "solve_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         }
 
-    cone = np.argwhere((base_burned_at >= 9.0) & (base_burned_at <= 55.0))
+    cone = np.argwhere((base_burned_at >= 10.0) & (base_burned_at <= 120.0))
     if len(cone) > 0:
         plume_th = math.atan2(float(np.mean(cone[:, 0] - ignition_rc[0])), float(np.mean(cone[:, 1] - ignition_rc[1])))
     else:
@@ -373,10 +379,10 @@ def optimize_containment(
     evals = 0
 
     candidates: list[tuple[float, float, float, float, float, list[int]]] = []
-    for t_iso in [base_lead_time_min - 2.0, base_lead_time_min + 2.0, base_lead_time_min + 7.0, base_lead_time_min + 14.0]:
+    for t_iso in [base_lead_time_min + 20.0, base_lead_time_min + 40.0, base_lead_time_min + 70.0, base_lead_time_min + 100.0]:
         for span in [95.0, 135.0, 180.0]:
             for mix in mixes[:3]:
-                candidates.append((max(12.0, t_iso), 0.0, span, span, 0.2, mix))
+                candidates.append((max(30.0, t_iso), 0.0, span, span, 0.2, mix))
 
     pool_scored: list[tuple[float, tuple[float, float, float, float, float, list[int]]]] = []
     for params in candidates:
@@ -404,6 +410,9 @@ def optimize_containment(
             dryness_mult=dryness_mult,
             slope_mult=slope_mult,
             spotting_mult=spotting_mult,
+            wind_shift_step=wind_shift_step,
+            wind_veer_deg=wind_veer_deg,
+            moisture_drop=moisture_drop,
         )
         evals += 1
         sc = score_candidate(bar, res)
@@ -418,7 +427,7 @@ def optimize_containment(
         for parent in elites:
             for _ in range(5):
                 t_iso, bias, ls, rs, rsnap, mix = parent
-                nt = max(12.0, t_iso + float(rng.uniform(-4.0, 5.0)))
+                nt = max(30.0, t_iso + float(rng.uniform(-10.0, 14.0)))
                 nb = float(np.clip(bias + rng.uniform(-15.0, 15.0), -40.0, 40.0))
                 nls = float(np.clip(ls + rng.uniform(-25.0, 25.0), 50.0, 180.0))
                 nrs = float(np.clip(rs + rng.uniform(-25.0, 25.0), 50.0, 180.0))
@@ -447,6 +456,9 @@ def optimize_containment(
                     dryness_mult=dryness_mult,
                     slope_mult=slope_mult,
                     spotting_mult=spotting_mult,
+                    wind_shift_step=wind_shift_step,
+                    wind_veer_deg=wind_veer_deg,
+                    moisture_drop=moisture_drop,
                 )
                 evals += 1
                 sc = score_candidate(bar, res)
@@ -482,4 +494,6 @@ def optimize_containment(
         "ppo_value": round(ppo_val, 3),
         "strategies_evaluated": evals,
         "solve_ms": elapsed_ms,
+        "spot_fires": int(best_res.get("spot_fires", 0)),
+        "backburn_escapes": int(best_res.get("backburn_escapes", 0)),
     }

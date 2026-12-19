@@ -5,12 +5,13 @@ import { DecisionPanel } from './components/DecisionPanel';
 import { SkeletonBlock } from './components/MotionUI';
 import { NilgirisMap } from './components/NilgirisMap';
 import { TimelineBar } from './components/TimelineBar';
-import { CELL_COUNT, GRID_SIZE } from './engine/firePhysics';
+import { CELL_COUNT, GRID_SIZE, MAX_MINUTES } from './engine/firePhysics';
 import {
   BasemapMode,
   BootstrapPayload,
   BrushTool,
   MapLayerMode,
+  MissionBenchmarkResult,
   OptimizationResult,
   RouteData,
   SectorData,
@@ -27,9 +28,19 @@ const DEFAULT_ELEMENTS: SimElementParams = {
   slopeMult: 1.0,
   spottingMult: 1.0,
   nTrucks: 3,
-  leadTimeMin: 18,
+  leadTimeMin: 20,
   budgetMult: 1.0,
   actionMode: 'auto',
+  windShiftStep: 12,
+  windVeerDeg: 55,
+  moistureDrop: 0.14,
+  fogOcclusion: false,
+  crew2RidgePrestage: true,
+  enableBackburn: true,
+  crewCapacity: 4,
+  seed: 42,
+  mcRuns: 12,
+  activeStrategy: 'pyro_break',
 };
 
 export function App() {
@@ -37,7 +48,7 @@ export function App() {
   const [sector, setSector] = useState<SectorData | null>(null);
   const [fuelOverride, setFuelOverride] = useState<number[] | null>(null);
   const [manualBarrier, setManualBarrier] = useState<number[]>(() => new Array(CELL_COUNT).fill(0));
-  const [ignitionPoints, setIgnitionPoints] = useState<[number, number][]>([[33, 24]]);
+  const [ignitionPoints, setIgnitionPoints] = useState<[number, number][]>([[38, 28]]);
 
   const [params, setParams] = useState<SimElementParams>(DEFAULT_ELEMENTS);
   const [basemapMode, setBasemapMode] = useState<BasemapMode>('topo');
@@ -50,8 +61,9 @@ export function App() {
   const [showRidges, setShowRidges] = useState<boolean>(true);
 
   const [optimization, setOptimization] = useState<OptimizationResult | null>(null);
+  const [benchmark, setBenchmark] = useState<MissionBenchmarkResult | null>(null);
   const [routes, setRoutes] = useState<RouteData | null>(null);
-  const [currentMinute, setCurrentMinute] = useState<number>(120);
+  const [currentMinute, setCurrentMinute] = useState<number>(MAX_MINUTES);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isLoadingSector, setIsLoadingSector] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -64,9 +76,12 @@ export function App() {
     const worker = new Worker(new URL('./engine/simWorker.ts', import.meta.url), {
       type: 'module',
     });
-    worker.onmessage = (event: MessageEvent<{ reqId: number; result: OptimizationResult }>) => {
+    worker.onmessage = (
+      event: MessageEvent<{ reqId: number; result: OptimizationResult; benchmark: MissionBenchmarkResult }>
+    ) => {
       if (event.data.reqId !== reqIdRef.current) return;
       setOptimization(event.data.result);
+      setBenchmark(event.data.benchmark);
     };
     workerRef.current = worker;
     return () => {
@@ -169,18 +184,18 @@ export function App() {
     };
   }, [sector, ignitionPoints, optimization]);
 
-  // Fire progression playback loop
+  // Fire progression playback loop (10-min intervals up to 360m)
   useEffect(() => {
     if (!isPlaying) return;
     const id = window.setInterval(() => {
       setCurrentMinute((prev) => {
-        if (prev >= 120) {
+        if (prev >= MAX_MINUTES) {
           setIsPlaying(false);
-          return 120;
+          return MAX_MINUTES;
         }
-        return Math.min(120, prev + 3);
+        return Math.min(MAX_MINUTES, prev + 10);
       });
-    }, 120);
+    }, 240);
     return () => window.clearInterval(id);
   }, [isPlaying]);
 
@@ -190,7 +205,7 @@ export function App() {
     setManualBarrier(new Array(CELL_COUNT).fill(0));
     setIgnitionPoints([data.default_ignition]);
     setRoutes(null);
-    setCurrentMinute(120);
+    setCurrentMinute(MAX_MINUTES);
     setIsPlaying(false);
     setIsLoadingSector(false);
   }, []);
@@ -237,7 +252,7 @@ export function App() {
         if (prev.some(([r, c]) => r === row && c === col)) return prev;
         return [...prev, [row, col]];
       });
-      setCurrentMinute(120);
+      setCurrentMinute(MAX_MINUTES);
       setIsPlaying(false);
     },
     [sector]
@@ -312,7 +327,7 @@ export function App() {
 
   const handleTogglePlay = useCallback(() => {
     setIsPlaying((playing) => {
-      if (!playing && currentMinute >= 120) {
+      if (!playing && currentMinute >= MAX_MINUTES) {
         setCurrentMinute(0);
       }
       return !playing;
@@ -401,6 +416,7 @@ export function App() {
         <ControlDeck
           sectors={bootstrap.sectors}
           activeSector={sector}
+          provenance={sector.data_provenance ?? bootstrap.data_provenance}
           params={params}
           basemapMode={basemapMode}
           layerMode={layerMode}
@@ -433,6 +449,11 @@ export function App() {
             manualBarrier={manualBarrier}
             ignitionPoints={ignitionPoints}
             optimization={optimization}
+            benchmark={benchmark}
+            activeStrategy={params.activeStrategy}
+            fogOcclusion={params.fogOcclusion}
+            windShiftStep={params.windShiftStep}
+            windVeerDeg={params.windVeerDeg}
             routes={routes}
             currentMinute={currentMinute}
             basemapMode={basemapMode}
@@ -457,6 +478,8 @@ export function App() {
           />
           <TimelineBar
             currentMinute={currentMinute}
+            windShiftStep={params.windShiftStep}
+            windVeerDeg={params.windVeerDeg}
             isPlaying={isPlaying}
             onChangeMinute={(m) => {
               setIsPlaying(false);
@@ -471,13 +494,18 @@ export function App() {
         </section>
 
         <DecisionPanel
+          sector={sector}
+          provenance={sector.data_provenance ?? bootstrap.data_provenance}
           optimization={optimization}
+          benchmark={benchmark}
+          activeStrategy={params.activeStrategy}
+          currentMinute={currentMinute}
           routes={routes}
           nTrucks={params.nTrucks}
-          actionMode={params.actionMode}
-          ignitionCount={ignitionPoints.length}
+          ignitionPoints={ignitionPoints}
           ppoMeta={bootstrap.ppo_weights?.training_metrics ?? null}
           isLoadingSector={isLoadingSector}
+          onTogglePrestage={() => handleUpdateParam('crew2RidgePrestage', !params.crew2RidgePrestage)}
         />
       </main>
     </div>

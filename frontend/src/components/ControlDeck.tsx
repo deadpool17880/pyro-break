@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Flame, Globe, Layers, RotateCcw, Sliders, Truck } from 'lucide-react';
+import { CloudFog, Flame, Globe, Info, Layers, RotateCcw, Sliders, Truck, Wind } from 'lucide-react';
 import {
   ActionMode,
   BasemapMode,
+  DataProvenance,
   MapLayerMode,
+  MissionStrategyId,
   SectorData,
   SectorMeta,
   SimElementParams,
@@ -39,9 +41,10 @@ const RangeControl: React.FC<RangeControlProps> = ({
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
+    const clamped = Math.max(min, Math.min(max, value));
     el.style.setProperty('--attr-min', String(min));
     el.style.setProperty('--attr-max', String(max));
-    el.style.setProperty('--control-value', String(value));
+    el.style.setProperty('--control-value', String(clamped));
   }, [value, min, max]);
 
   return (
@@ -68,6 +71,7 @@ const RangeControl: React.FC<RangeControlProps> = ({
 interface ControlDeckProps {
   sectors: SectorMeta[];
   activeSector: SectorData;
+  provenance?: DataProvenance;
   params: SimElementParams;
   basemapMode: BasemapMode;
   layerMode: MapLayerMode;
@@ -101,6 +105,7 @@ const WORLD_QUICK_SPOTS = [
 export const ControlDeck: React.FC<ControlDeckProps> = ({
   sectors,
   activeSector,
+  provenance,
   params,
   basemapMode,
   layerMode,
@@ -292,7 +297,7 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
 
           <RangeControl
             id="spotting-mult-slider"
-            label="Ember Crown Spotting"
+            label="Ember Spot Jumps (1–3 cells)"
             value={params.spottingMult}
             min={0}
             max={2.0}
@@ -301,6 +306,47 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
             accent="amber"
             onChange={(v) => onUpdateParam('spottingMult', v)}
           />
+
+          <div className="sub-divider">
+            <Wind size={12} className="icon-cyan" />
+            <span>Mid-Run Weather Shift</span>
+          </div>
+
+          <RangeControl
+            id="wind-shift-step-slider"
+            label="Shift Step (0 = off)"
+            value={params.windShiftStep}
+            min={0}
+            max={30}
+            step={1}
+            unit={params.windShiftStep > 0 ? ` (${params.windShiftStep * 10}m)` : ' (off)'}
+            accent="cyan"
+            onChange={(v) => onUpdateParam('windShiftStep', v)}
+          />
+
+          <RangeControl
+            id="wind-veer-slider"
+            label="Wind Veer Angle"
+            value={params.windVeerDeg}
+            min={-90}
+            max={120}
+            step={5}
+            unit="°"
+            accent="cyan"
+            onChange={(v) => onUpdateParam('windVeerDeg', v)}
+          />
+
+          <RangeControl
+            id="moisture-drop-slider"
+            label="Post-Shift Moisture Drop"
+            value={Math.round(params.moistureDrop * 100)}
+            min={0}
+            max={35}
+            step={1}
+            unit="%"
+            accent="amber"
+            onChange={(v) => onUpdateParam('moistureDrop', v / 100)}
+          />
         </div>
       )}
 
@@ -308,45 +354,94 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
         <div className="panel-section handoff-fade">
           <div className="section-title">
             <Truck size={14} className="icon-emerald" />
-            <span>Crews, Budget &amp; Strategy</span>
+            <span>Strategy, Crews &amp; Twists</span>
+          </div>
+
+          <div className="field-caption">Displayed Map Strategy (A/B/C)</div>
+          <TabPillGlide<MissionStrategyId>
+            className="mode-pills three-col"
+            btnClassName="pill-btn"
+            ariaLabel="Displayed simulation strategy"
+            value={params.activeStrategy}
+            onChange={(s) => onUpdateParam('activeStrategy', s)}
+            items={[
+              { id: 'pyro_break', label: 'Pyro-Break' },
+              { id: 'naive', label: 'Naive' },
+              { id: 'none', label: 'Baseline' },
+            ]}
+          />
+
+          <div className="toggle-checks compact-card">
+            <div className="sub-divider tight">
+              <CloudFog size={12} className="icon-cyan" />
+              <span>Scenario Twists &amp; Counterfactuals</span>
+            </div>
+            <ToggleSquash
+              checked={params.fogOcclusion}
+              onChange={() => onUpdateParam('fogOcclusion', !params.fogOcclusion)}
+              label="Fog / Low-Visibility Twist (risk priors)"
+            />
+            <ToggleSquash
+              checked={params.crew2RidgePrestage}
+              onChange={() => onUpdateParam('crew2RidgePrestage', !params.crew2RidgePrestage)}
+              label="Crew 2 Ridge Pre-Staging (counterfactual)"
+            />
+            <ToggleSquash
+              checked={params.enableBackburn}
+              onChange={() => onUpdateParam('enableBackburn', !params.enableBackburn)}
+              label="Allow Ridge Backburn (escape risk)"
+            />
           </div>
 
           <RangeControl
             id="trucks-slider"
-            label="Fire Trucks / Crews"
+            label="Active Ground Crews"
             value={params.nTrucks}
             min={0}
             max={6}
             step={1}
-            unit={params.nTrucks === 1 ? ' Truck' : ' Trucks'}
+            unit={params.nTrucks === 1 ? ' Crew' : ' Crews'}
             accent="emerald"
             onChange={(v) => onUpdateParam('nTrucks', v)}
           />
 
           <RangeControl
-            id="lead-time-slider"
-            label="Crew Arrival Lead Time"
-            value={params.leadTimeMin}
-            min={5}
-            max={40}
+            id="crew-cap-slider"
+            label="Crew Capacity Before Refill"
+            value={params.crewCapacity}
+            min={2}
+            max={8}
             step={1}
-            unit=" min"
+            unit=" cuts"
             accent="emerald"
-            onChange={(v) => onUpdateParam('leadTimeMin', v)}
+            onChange={(v) => onUpdateParam('crewCapacity', v)}
           />
 
           <RangeControl
-            id="budget-mult-slider"
-            label="Line Capacity Multiplier"
-            value={params.budgetMult}
-            min={0.5}
-            max={2.0}
-            step={0.1}
-            unit="×"
+            id="seed-slider"
+            label="Scenario Seed (CRN)"
+            value={params.seed}
+            min={1}
+            max={99}
+            step={1}
+            unit=""
             accent="cyan"
-            onChange={(v) => onUpdateParam('budgetMult', v)}
+            onChange={(v) => onUpdateParam('seed', v)}
           />
 
+          <RangeControl
+            id="mc-runs-slider"
+            label="Monte Carlo Runs"
+            value={params.mcRuns}
+            min={6}
+            max={24}
+            step={2}
+            unit=" seeds"
+            accent="cyan"
+            onChange={(v) => onUpdateParam('mcRuns', v)}
+          />
+
+          <div className="field-caption">RL Barrier Preference</div>
           <TabPillGlide<ActionMode>
             className="mode-pills"
             btnClassName="pill-btn"
@@ -412,6 +507,7 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
             onChange={onLayerModeChange}
             items={[
               { id: 'fuel', label: 'Fuel Mosaic' },
+              { id: 'risk', label: 'Risk Prior' },
               { id: 'ndvi', label: 'NDVI Dryness' },
               { id: 'slope', label: 'SRTM Slope' },
               { id: 'ppo', label: 'PPO Policy' },
@@ -439,11 +535,28 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
         </div>
       )}
 
+      {provenance && (
+        <div className="panel-section provenance-card">
+          <div className="section-title">
+            <Info size={12} className="icon-cyan" />
+            <span>Data &amp; Nilgiris Caveats</span>
+          </div>
+          <div className="prov-status">
+            <span className="prov-pill">{provenance.status.replace(/_/g, ' ')}</span>
+            <span>{provenance.grid_spec}</span>
+          </div>
+          <p className="prov-note">
+            Proxy fuel classes do not isolate Shola vs. plantations; roads set crew cost (not auto firebreaks); ERA5/VIIRS remain regional forcing.
+          </p>
+        </div>
+      )}
+
       <div className="panel-section legend-mini">
         <div className="legend-row"><span className="swatch fb" /> Firebreak (Cleared Strip)</div>
         <div className="legend-row"><span className="swatch wl" /> Wetline (Water / Retardant)</div>
-        <div className="legend-row"><span className="swatch bb" /> Backburn (Controlled Burnout)</div>
-        <div className="legend-row"><span className="swatch ghost" /> Uncontained Burn Projection</div>
+        <div className="legend-row"><span className="swatch bb" /> Backburn (Escape Risk Tracked)</div>
+        <div className="legend-row"><span className="swatch ghost" /> Uncontained Baseline Projection</div>
+        <div className="legend-row"><span className="swatch spot" /> Ember Spot Jump (1–3 cells)</div>
       </div>
     </aside>
   );

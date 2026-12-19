@@ -1,4 +1,4 @@
-"""Gym-style 14x14 Macro-Action Maskable RL Environment for Nilgiris Multi-Truck Containment."""
+"""Gym-style 16x16 Macro-Action Maskable RL Environment for Nilgiris Multi-Truck Containment."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ from backend.fire_engine import (
 )
 from backend.nilgiris_data import CURATED_SECTORS, GRID_SIZE, extract_sector
 
-MACRO_DIM = 14
-BLOCK_SIZE = GRID_SIZE // MACRO_DIM  # 4x4 cells per macro-block (56 / 4 = 14)
+MACRO_DIM = 16
+BLOCK_SIZE = GRID_SIZE // MACRO_DIM  # 4x4 cells per macro-block (64 / 4 = 16)
 
 _SECTOR_CACHE: list[dict[str, Any]] = []
 
@@ -66,7 +66,7 @@ def build_state_tensor(
     rel_humidity_pct: float,
     tip_points: list[tuple[int, int]] | None = None,
 ) -> np.ndarray:
-    """Build (10, 56, 56) normalized observation tensor for Spatial Maskable PPO."""
+    """Build (10, 64, 64) normalized observation tensor for Spatial Maskable PPO."""
     elev = sec["elev"]
     e_min = float(np.min(elev))
     e_span = max(250.0, float(np.max(elev)) - e_min)
@@ -80,8 +80,8 @@ def build_state_tensor(
     road_ch = sec["rmask"].astype(np.float32)
     anchor_ch = np.where((barrier_grid > 0) | (sec["fuel"] <= 1), 1.0, 0.0).astype(np.float32)
 
-    early_fire = np.where((burned_at >= 0.0) & (burned_at <= 21.0), 1.0, 0.0).astype(np.float32)
-    mid_fire = np.where((burned_at > 21.0) & (burned_at <= 120.0), 1.0, 0.0).astype(np.float32)
+    early_fire = np.where((burned_at >= 0.0) & (burned_at <= 60.0), 1.0, 0.0).astype(np.float32)
+    mid_fire = np.where((burned_at > 60.0) & (burned_at <= 360.0), 1.0, 0.0).astype(np.float32)
 
     push_rad = math.radians((wind_from_deg + 180.0) % 360.0)
     w_dr, w_dc = -math.cos(push_rad), math.sin(push_rad)
@@ -122,7 +122,7 @@ def compute_macro_action_mask(
     barrier_grid: np.ndarray,
     base_lead_time_min: float = 16.0,
 ) -> tuple[np.ndarray, dict[int, tuple[int, int]]]:
-    """Compute (14, 14) valid macro-block mask and best anchor pixel inside each block."""
+    """Compute (16, 16) valid macro-block mask and best anchor pixel inside each block."""
     mask = np.zeros((MACRO_DIM, MACRO_DIM), dtype=bool)
     block_best_cell: dict[int, tuple[int, int]] = {}
     fuel = sec["fuel"]
@@ -145,7 +145,7 @@ def compute_macro_action_mask(
                     if fuel[rr, cc] < 2 or barrier_grid[rr, cc] > 0:
                         continue
                     bt = float(burned_at[rr, cc])
-                    if bt < min_safe or bt > 115.0:
+                    if bt < min_safe or bt > 330.0:
                         continue
                     dt_req = compute_cell_deploy_time(rr, cc, ACTION_FIREBREAK, base_lead_time_min, slope, rdist)
                     if bt < dt_req:
@@ -284,7 +284,7 @@ class NilgirisFirelineEnv:
         self.base_lead_time_min = base_lead_time_min
         self.rng = random.Random(seed)
         self.sec: dict[str, Any] = self.sectors[0]
-        self.ignition_rc = (33, 24)
+        self.ignition_rc = (38, 28)
         self.wind_speed_kmh = 26.0
         self.wind_from_deg = 225.0
         self.rel_humidity_pct = 38.0
@@ -300,7 +300,7 @@ class NilgirisFirelineEnv:
         self.sec = self.rng.choice(self.sectors)
         fuel = self.sec["fuel"]
         cands = np.argwhere((fuel >= 2) & (fuel <= 4))
-        interior = [(int(r), int(c)) for r, c in cands if 15 <= r <= 41 and 15 <= c <= 41]
+        interior = [(int(r), int(c)) for r, c in cands if 16 <= r <= 48 and 16 <= c <= 48]
         self.ignition_rc = self.rng.choice(interior) if interior else self.sec["default_ign"]
         self.wind_speed_kmh = self.rng.uniform(12.0, 44.0)
         self.wind_from_deg = self.rng.uniform(0.0, 360.0)

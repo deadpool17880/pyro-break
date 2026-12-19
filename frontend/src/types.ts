@@ -65,6 +65,22 @@ export interface SectorBounds {
   center_lon: number;
 }
 
+export interface DataProvenance {
+  status: string;
+  grid_spec: string;
+  timestep: string;
+  sources: Record<string, string>;
+  raw_files_detected: Record<string, string[]>;
+  cleaning: {
+    firms_raw_rows: number;
+    firms_valid_rows: number;
+    firms_dropped_dupes: number;
+    firms_dropped_invalid: number;
+    dem_native_shape: number[];
+  };
+  caveats: string[];
+}
+
 export interface SectorData {
   sector_id: string;
   name: string;
@@ -82,13 +98,20 @@ export interface SectorData {
   ndvi: number[];
   dryness: number[];
   fuel_type: number[];
+  fuel_load: number[];
+  moisture: number[];
+  barrier_mask: number[];
   road_mask: number[];
+  road_cost: number[];
   road_dist: number[];
   settlement_mask: number[];
+  priority_mask: number[];
+  risk_score: number[];
   ridges: RidgeInfo[];
   landmarks: LandmarkInfo[];
   roads: RoadSegment[];
   fuel_classes: FuelClass[];
+  data_provenance?: DataProvenance;
 }
 
 export interface PPOWeightsPayload {
@@ -146,6 +169,7 @@ export interface BootstrapPayload {
   firms_hotspots?: FirmsHotspot[];
   default_sector: SectorData;
   ppo_weights: PPOWeightsPayload | null;
+  data_provenance?: DataProvenance;
 }
 
 export interface TruckSegment {
@@ -184,6 +208,7 @@ export interface OptimizationMetrics {
   firebreak_m: number;
   wetline_m: number;
   backburn_m: number;
+  ha_per_100m_line?: number;
   by_fuel: FuelBreakdownItem[];
 }
 
@@ -220,8 +245,9 @@ export interface RouteData {
 }
 
 export type BasemapMode = 'topo' | 'osm' | 'satellite' | 'relief';
-export type MapLayerMode = 'none' | 'fuel' | 'ndvi' | 'slope' | 'ppo';
+export type MapLayerMode = 'none' | 'fuel' | 'ndvi' | 'slope' | 'risk' | 'ppo';
 export type ActionMode = 'auto' | 'firebreak' | 'wetline' | 'backburn' | 'manual';
+export type MissionStrategyId = 'none' | 'naive' | 'pyro_break';
 export type BrushTool =
   | 'ignite'
   | 'add_fire'
@@ -245,4 +271,141 @@ export interface SimElementParams {
   leadTimeMin: number;
   budgetMult: number;
   actionMode: ActionMode;
+  // Mission 01 parameters
+  windShiftStep: number;
+  windVeerDeg: number;
+  moistureDrop: number;
+  fogOcclusion: boolean;
+  crew2RidgePrestage: boolean;
+  enableBackburn: boolean;
+  crewCapacity: number;
+  seed: number;
+  mcRuns: number;
+  activeStrategy: MissionStrategyId;
+}
+
+export interface CrewSnapshot {
+  id: number;
+  r: number;
+  c: number;
+  cargo: number;
+  capacity: number;
+  cooldown: number;
+  refill_timer: number;
+  status: string;
+  target_rc: [number, number];
+  travel_m: number;
+  actions: number;
+  refills: number;
+  prestaged: boolean;
+}
+
+export interface DispatchRationaleItem {
+  step: number;
+  minute: number;
+  crew_id: number;
+  target_rc: [number, number];
+  risk_score: number;
+  slope_deg: number;
+  priority_flag: boolean;
+  fog_prior: boolean;
+  action: string;
+  status: string;
+  reason: string;
+}
+
+export interface SpotFireEvent {
+  step: number;
+  minute: number;
+  from_rc: [number, number];
+  to_rc: [number, number];
+  dist_cells: number;
+}
+
+export interface BackburnEscapeEvent {
+  step: number;
+  minute: number;
+  rc: [number, number];
+  crew_id?: number;
+  reason: string;
+}
+
+export interface MissionStrategyMetrics {
+  burned_ha: number;
+  containment_minutes: number;
+  contained: boolean;
+  resources_used: number;
+  total_travel_m: number;
+  firebreak_m: number;
+  pure_firebreak_m: number;
+  wetline_m: number;
+  backburn_m: number;
+  spot_fires: number;
+  backburn_escapes: number;
+  refills: number;
+  priority_burned_ha: number;
+  ha_per_100m_line: number;
+}
+
+export interface MissionStrategyResult {
+  strategy: MissionStrategyId;
+  seed: number;
+  metrics: MissionStrategyMetrics;
+  curve: BurnCurvePoint[];
+  spot_fire_events: SpotFireEvent[];
+  backburn_escape_events: BackburnEscapeEvent[];
+  crew_trace: { step: number; minute: number; crews: CrewSnapshot[] }[];
+  rationale_log: DispatchRationaleItem[];
+  burned_at: number[];
+  barrier_at: number[];
+  barrier_type: number[];
+  hub_rc: [number, number];
+  ridge_prestage_rc: [number, number];
+}
+
+export interface MonteCarloBand {
+  min: number;
+  median: number;
+  p90: number;
+  max: number;
+  samples: number[];
+}
+
+export interface MissionBenchmarkResult {
+  params: {
+    seed: number;
+    mc_runs: number;
+    wind_speed_kmh: number;
+    wind_from_deg: number;
+    rel_humidity_pct: number;
+    wind_shift_step: number;
+    wind_veer_deg: number;
+    moisture_drop: number;
+    spotting_mult: number;
+    fog_occlusion: boolean;
+    n_crews: number;
+    crew_capacity: number;
+    crew2_ridge_prestage: boolean;
+    enable_backburn: boolean;
+  };
+  strategies: {
+    none: MissionStrategyResult;
+    naive: MissionStrategyResult;
+    pyro_break: MissionStrategyResult;
+  };
+  counterfactual: {
+    crew2_prestage_active: boolean;
+    alt_burned_ha: number;
+    delta_burned_ha: number;
+    delta_contain_min: number;
+    delta_priority_ha: number;
+  };
+  monte_carlo: {
+    n_runs: number;
+    none: MonteCarloBand;
+    naive: MonteCarloBand;
+    pyro_break: MonteCarloBand;
+  };
+  fog_centers: { step: number; cr: number; cc: number; rx: number; ry: number }[];
+  solve_ms: number;
 }

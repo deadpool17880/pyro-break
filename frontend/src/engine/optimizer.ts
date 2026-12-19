@@ -357,7 +357,7 @@ export function runContainmentOptimization(
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
       const bt = baseBurnedAt[r * GRID_SIZE + c];
-      if (bt >= 9.0 && bt <= 55.0) {
+      if (bt >= 10.0 && bt <= 120.0) {
         sumDr += r - anchorRc[0];
         sumDc += c - anchorRc[1];
         coneCnt++;
@@ -405,8 +405,8 @@ export function runContainmentOptimization(
 
   const tIsos =
     stage === 'instant'
-      ? [Math.max(10, params.leadTimeMin - 1), params.leadTimeMin + 3, params.leadTimeMin + 9]
-      : [Math.max(10, params.leadTimeMin - 2), params.leadTimeMin + 1.5, params.leadTimeMin + 6, params.leadTimeMin + 12, params.leadTimeMin + 20];
+      ? [Math.max(30, params.leadTimeMin + 20), params.leadTimeMin + 45, params.leadTimeMin + 80]
+      : [Math.max(30, params.leadTimeMin + 15), params.leadTimeMin + 35, params.leadTimeMin + 60, params.leadTimeMin + 90, params.leadTimeMin + 120];
   const spans = stage === 'instant' ? [100, 145, 180] : [80, 115, 148, 180];
   const biases = stage === 'instant' ? [0] : [-16, 0, 16];
   const initialMixes = stage === 'instant' ? mixes.slice(0, 3) : mixes;
@@ -479,7 +479,7 @@ export function runContainmentOptimization(
       const nextPool: { score: number; params: CandidateParams }[] = [];
       for (const parent of elites) {
         for (let m = 0; m < 10; m++) {
-          const nt = Math.max(10.0, parent.tIso + (rng() * 10.0 - 4.5));
+          const nt = Math.max(30.0, parent.tIso + (rng() * 22.0 - 10.0));
           const nb = Math.max(-45.0, Math.min(45.0, parent.bias + (rng() * 32.0 - 16.0)));
           const nls = Math.max(45.0, Math.min(180.0, parent.leftSpan + (rng() * 50.0 - 25.0)));
           const nrs = Math.max(45.0, Math.min(180.0, parent.rightSpan + (rng() * 50.0 - 25.0)));

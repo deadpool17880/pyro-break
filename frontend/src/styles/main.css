@@ -1772,3 +1772,381 @@ input[type='range']:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ============================================================
+   Mission 01 Main Model Upgrades (Benchmark, MC, Rationale, Fog)
+   ============================================================ */
+.sub-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-block-start: 0.35rem;
+  padding-block-start: 0.35rem;
+  border-block-start: 1px solid var(--border-subtle);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-cyan);
+}
+.sub-divider.tight {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+.field-caption {
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  margin-block-start: 0.15rem;
+}
+.mode-pills.three-col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.toggle-checks.compact-card {
+  padding: 0.42rem;
+  border-radius: 7px;
+  background: rgba(7, 11, 20, 0.55);
+  border: 1px solid var(--border-subtle);
+}
+.provenance-card {
+  gap: 0.25rem;
+}
+.prov-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  font-size: 0.64rem;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+.prov-pill {
+  padding: 0.08rem 0.35rem;
+  border-radius: 999px;
+  background: rgba(34, 211, 238, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.32);
+  color: var(--accent-cyan);
+  text-transform: uppercase;
+  font-size: 0.6rem;
+  font-weight: 700;
+}
+.prov-note {
+  margin: 0;
+  font-size: 0.66rem;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
+.swatch.spot {
+  background: #fb923c;
+  border: 1px solid #fef08a;
+}
+
+/* Timeline Wind Shift Marker */
+.timeline-track-host {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-block-start: 0.55rem;
+}
+.wind-shift-marker {
+  position: absolute;
+  top: -1px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: #67e8f9;
+  background: rgba(6, 78, 107, 0.72);
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.wind-shift-marker.active {
+  color: #fde68a;
+  background: rgba(146, 64, 14, 0.85);
+  border-color: rgba(245, 158, 11, 0.75);
+}
+
+/* Callout Header + Export Brief + Counterfactual Bar */
+.callout-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-block-end: 0.38rem;
+}
+.callout-head-row .callout-badge {
+  margin-block-end: 0;
+}
+.export-brief-btn {
+  padding: 0.22rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+  font-size: 0.66rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.export-brief-btn:hover {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.26);
+}
+.cf-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-block-start: 0.45rem;
+  padding-block-start: 0.38rem;
+  border-block-start: 1px dashed rgba(56, 189, 248, 0.28);
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+}
+.cf-bar span {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+/* A/B/C Benchmark Table */
+.diag-mini {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--text-muted);
+}
+.bench-table-wrap {
+  overflow-x: auto;
+}
+.bench-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+}
+.bench-table th,
+.bench-table td {
+  padding: 0.28rem 0.24rem;
+  text-align: right;
+  border-block-end: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.bench-table th:first-child,
+.bench-table td:first-child {
+  text-align: left;
+}
+.bench-table th {
+  font-size: 0.6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.bench-table tr.active-row {
+  background: rgba(34, 211, 238, 0.08);
+}
+.strat-cell {
+  font-weight: 700;
+}
+.strat-cell.none { color: #fb7185; }
+.strat-cell.naive { color: #fbbf24; }
+.strat-cell.pyro_break { color: #34d399; }
+
+.dot-amber::before {
+  content: '';
+  display: inline-block;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  margin-inline-end: 0.25rem;
+  background: var(--accent-amber);
+}
+.chart-tick.cyan {
+  fill: var(--accent-cyan);
+  font-weight: 700;
+}
+
+/* Monte Carlo Range Bars */
+.mc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.36rem;
+}
+.mc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+}
+.mc-head {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  color: var(--text-secondary);
+}
+.mc-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+.mc-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  opacity: 0.48;
+}
+.mc-tick-med {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: #f8fafc;
+  transform: translateX(-1px);
+}
+.mc-tick-p90 {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: #fbbf24;
+  transform: translateX(-1px);
+}
+
+/* Dispatch Rationale Cards */
+.rationale-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+.rationale-card {
+  padding: 0.38rem 0.46rem;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+.rat-head {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+}
+.rat-target {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.rat-status {
+  margin-inline-start: auto;
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.rat-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+  font-family: var(--font-mono);
+  font-size: 0.63rem;
+  color: var(--text-secondary);
+}
+.badge-pri,
+.badge-fog {
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.badge-pri {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+.badge-fog {
+  background: rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+}
+.rat-reason {
+  font-size: 0.66rem;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+/* Map Crew Pins, Hub, Prestage & Fog Badges */
+.truck-badge.status-suppressing { background: rgba(16, 185, 129, 0.24); color: #34d399; }
+.truck-badge.status-moving { background: rgba(34, 211, 238, 0.2); color: #67e8f9; }
+.truck-badge.status-cooldown { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
+.truck-badge.status-refilling,
+.truck-badge.status-returning,
+.truck-badge.status-rotating { background: rgba(168, 85, 247, 0.24); color: #d8b4fe; }
+.truck-badge.status-pre_staged { background: rgba(56, 189, 248, 0.26); color: #7dd3fc; }
+.truck-badge.status-blinded_fog { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
+
+.crew-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: #020617;
+  background: #38bdf8;
+  border: 2px solid #f8fafc;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+.crew-pin.status-suppressing { background: #10b981; }
+.crew-pin.status-cooldown { background: #f59e0b; }
+.crew-pin.status-refilling,
+.crew-pin.status-returning { background: #a855f7; color: #f8fafc; }
+.crew-pin.status-pre_staged { background: #22d3ee; }
+.crew-pin.status-blinded_fog { background: #f43f5e; color: #f8fafc; }
+
+.hub-badge,
+.prestage-badge,
+.fog-badge {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.hub-badge {
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid #38bdf8;
+  color: #7dd3fc;
+}
+.prestage-badge {
+  background: rgba(6, 78, 59, 0.92);
+  border: 1px solid #34d399;
+  color: #a7f3d0;
+}
+.fog-badge {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px dashed #cbd5e1;
+  color: #e2e8f0;
+}

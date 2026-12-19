@@ -1,7 +1,7 @@
 import { PPOWeightsPayload } from '../types';
 import { BASE_ROS, CELL_COUNT, GRID_SIZE, GridBuffers } from './firePhysics';
 
-const MACRO_DIM = 14;
+const MACRO_DIM = 16;
 const BLOCK_SIZE = 4;
 
 function conv2dRelu(
@@ -100,8 +100,8 @@ export function inferMaskablePPO(
       x[4 * CELL_COUNT + i] = Math.max(0, Math.min(1, dry[i] * (1.15 - 0.005 * relHumidityPct)));
       x[5 * CELL_COUNT + i] = rmask[i] > 0 ? 1.0 : 0.0;
       x[6 * CELL_COUNT + i] = fuel[i] <= 1 ? 1.0 : 0.0;
-      x[7 * CELL_COUNT + i] = bt >= 0.0 && bt <= 21.0 ? 1.0 : 0.0;
-      x[8 * CELL_COUNT + i] = bt > 21.0 && bt <= 120.0 ? 1.0 : 0.0;
+      x[7 * CELL_COUNT + i] = bt >= 0.0 && bt <= 60.0 ? 1.0 : 0.0;
+      x[8 * CELL_COUNT + i] = bt > 60.0 && bt <= 360.0 ? 1.0 : 0.0;
 
       const dr = r - ignitionRc[0];
       const dc = c - ignitionRc[1];
@@ -146,7 +146,7 @@ export function inferMaskablePPO(
       for (let dr = 0; dr < BLOCK_SIZE && !ok; dr++) {
         for (let dc = 0; dc < BLOCK_SIZE; dc++) {
           const idx = (mr * BLOCK_SIZE + dr) * GRID_SIZE + (mc * BLOCK_SIZE + dc);
-          if (fuel[idx] >= 2 && baseBurnedAt[idx] >= minSafe && baseBurnedAt[idx] <= 115.0) {
+          if (fuel[idx] >= 2 && baseBurnedAt[idx] >= minSafe && baseBurnedAt[idx] <= 330.0) {
             ok = true;
             break;
           }

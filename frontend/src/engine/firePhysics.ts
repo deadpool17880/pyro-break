@@ -1,9 +1,12 @@
 import { BurnCurvePoint, FuelBreakdownItem, OptimizationMetrics } from '../types';
 
-export const GRID_SIZE = 56;
+export const GRID_SIZE = 64;
 export const CELL_COUNT = GRID_SIZE * GRID_SIZE;
-export const PIXEL_M = 74.645;
+export const PIXEL_M = 100.0;
 export const CELL_AREA_HA = (PIXEL_M * PIXEL_M) / 10_000.0;
+export const DT_MIN = 10.0;
+export const MAX_STEPS = 36; // 360 minutes (6 hours)
+export const MAX_MINUTES = MAX_STEPS * DT_MIN;
 
 export const ACTION_NONE = 0;
 export const ACTION_FIREBREAK = 1;
@@ -159,7 +162,7 @@ export function simulateFireFast(
       (0.65 + 0.75 * effDry) *
       droughtBoost *
       tempFactor;
-    if (rmask[i] > 0) ros *= 0.28;
+    if (rmask[i] > 0) ros *= 0.78;
     _cellRos[i] = ros;
 
     const manB = manualBarrier ? manualBarrier[i] : 0;
@@ -178,7 +181,7 @@ export function simulateFireFast(
   let burnedCells = 0;
   let overrunCount = 0;
 
-  const seeds = ignitionPoints.length > 0 ? ignitionPoints : [[28, 28]];
+  const seeds = ignitionPoints.length > 0 ? ignitionPoints : [[32, 32]];
   for (const [sr, sc] of seeds) {
     const ir = Math.max(0, Math.min(GRID_SIZE - 1, sr | 0));
     const ic = Math.max(0, Math.min(GRID_SIZE - 1, sc | 0));
@@ -191,8 +194,8 @@ export function simulateFireFast(
     }
   }
 
-  const dtMin = 3.0;
-  const steps = 40; // 120 minutes
+  const dtMin = DT_MIN;
+  const steps = MAX_STEPS; // 360 minutes
   const spotStepDr = Math.round(2.0 * windDr);
   const spotStepDc = Math.round(2.0 * windDc);
   const midSpotDr = Math.round(1.0 * windDr);
@@ -426,6 +429,7 @@ export function evaluateMetricsFast(
     firebreak_m: Math.round(fbCells * PIXEL_M),
     wetline_m: Math.round(wlCells * PIXEL_M),
     backburn_m: Math.round(bbCells * PIXEL_M),
+    ha_per_100m_line: totalBar > 0 ? Math.round((rescuedHa / Math.max(0.1, (totalBar * PIXEL_M) / 100.0)) * 100) / 100 : 0,
     by_fuel: byFuel,
   };
 }

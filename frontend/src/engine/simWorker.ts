@@ -1,5 +1,6 @@
 import { PPOWeightsPayload, SectorData, SimElementParams } from '../types';
 import { GridBuffers } from './firePhysics';
+import { runMissionBenchmark } from './missionEngine';
 import { extractGridBuffers, runContainmentOptimization } from './optimizer';
 
 interface WorkerRequest {
@@ -39,7 +40,15 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     req.ppoWeights,
     'instant'
   );
-  self.postMessage({ reqId: req.reqId, result: instantResult });
+  const instantBenchmark = runMissionBenchmark(
+    req.sector,
+    req.fuelOverride,
+    manualArr,
+    req.ignitionPoints,
+    req.params,
+    'instant'
+  );
+  self.postMessage({ reqId: req.reqId, result: instantResult, benchmark: instantBenchmark });
 
   if (refineTimer !== null) clearTimeout(refineTimer);
   refineTimer = setTimeout(() => {
@@ -53,6 +62,14 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       req.ppoWeights,
       'refined'
     );
-    self.postMessage({ reqId: req.reqId, result: refinedResult });
-  }, 45);
+    const refinedBenchmark = runMissionBenchmark(
+      req.sector,
+      req.fuelOverride,
+      manualArr,
+      req.ignitionPoints,
+      req.params,
+      'refined'
+    );
+    self.postMessage({ reqId: req.reqId, result: refinedResult, benchmark: refinedBenchmark });
+  }, 55);
 };

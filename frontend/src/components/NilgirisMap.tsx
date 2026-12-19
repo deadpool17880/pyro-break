@@ -17,6 +17,8 @@ import {
   BootstrapPayload,
   BrushTool,
   MapLayerMode,
+  MissionBenchmarkResult,
+  MissionStrategyId,
   OptimizationResult,
   RouteData,
   SectorData,
@@ -39,6 +41,11 @@ interface NilgirisMapProps {
   manualBarrier: number[];
   ignitionPoints: [number, number][];
   optimization: OptimizationResult | null;
+  benchmark: MissionBenchmarkResult | null;
+  activeStrategy: MissionStrategyId;
+  fogOcclusion: boolean;
+  windShiftStep: number;
+  windVeerDeg: number;
   routes: RouteData | null;
   currentMinute: number;
   basemapMode: BasemapMode;
@@ -198,6 +205,11 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
   manualBarrier,
   ignitionPoints,
   optimization,
+  benchmark,
+  activeStrategy,
+  fogOcclusion,
+  windShiftStep,
+  windVeerDeg,
   routes,
   currentMinute,
   basemapMode,
@@ -569,6 +581,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
     const slope = sector.slope_deg;
     const fuel = fuelDisplay;
     const dry = sector.dryness;
+    const risk = sector.risk_score;
     const ppo = optimization?.ppo_heatmap;
     const rhMod = 1.15 - 0.005 * relHumidityPct;
 
@@ -605,6 +618,17 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
             sNorm < 0.5
               ? lerpColor([30, 64, 175], [245, 158, 11], sNorm * 2.0)
               : lerpColor([245, 158, 11], [236, 72, 153], (sNorm - 0.5) * 2.0);
+        } else if (layerMode === 'risk') {
+          const rv = risk?.length ? risk[idx] : dry[idx];
+          if (fuel[idx] === 0) {
+            rgb = [51, 65, 85];
+            alpha = 150;
+          } else if (rv < 0.45) {
+            rgb = lerpColor([16, 185, 129], [245, 158, 11], rv / 0.45);
+          } else {
+            rgb = lerpColor([245, 158, 11], [225, 29, 72], (rv - 0.45) / 0.55);
+          }
+          alpha = Math.round(135 + rv * 105);
         } else {
           const pv = ppo ? ppo[idx] : 0.1;
           rgb = lerpColor([15, 23, 42], [6, 182, 212], Math.min(1, pv * 1.4));
@@ -645,8 +669,11 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
 
     const img = ctx.createImageData(CANVAS_PX, CANVAS_PX);
     const data = img.data;
-    const baseAt = optimization?.baseline_burned_at;
-    const contAt = optimization?.contained_burned_at;
+    const activeStrat = benchmark?.strategies[activeStrategy];
+    const baseAt = benchmark?.strategies.none.burned_at ?? optimization?.baseline_burned_at;
+    const contAt = activeStrat?.burned_at ?? optimization?.contained_burned_at;
+    const barAt = activeStrat?.barrier_at;
+    const barType = activeStrat?.barrier_type;
 
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
@@ -654,38 +681,42 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
         const manBar = manualBarrier[idx] ?? 0;
         const bt = baseAt ? baseAt[idx] : -1;
         const ct = contAt ? contAt[idx] : -1;
+        const bT = barAt ? barAt[idx] : -1;
+        const bKind = barType ? barType[idx] : 0;
+        const stratBarActive = bKind > 0 && bT >= 0 && bT <= currentMinute;
         const contActive = ct >= 0 && ct <= currentMinute;
-        const baseActive = showGhostPlume && bt >= 0 && bt <= currentMinute;
+        const baseActive = showGhostPlume && activeStrategy !== 'none' && bt >= 0 && bt <= currentMinute;
 
-        if (!contActive && !baseActive && manBar === 0) continue;
+        if (!contActive && !baseActive && manBar === 0 && !stratBarActive) continue;
 
         let rr = 0, gg = 0, bb = 0, aa = 0;
-        if (manBar > 0) {
-          if (manBar === 1) { rr = 16; gg = 235; bb = 155; aa = 245; }
-          else if (manBar === 2) { rr = 56; gg = 210; bb = 255; aa = 245; }
+        if (manBar > 0 || stratBarActive) {
+          const kind = manBar > 0 ? manBar : bKind;
+          if (kind === 1) { rr = 16; gg = 235; bb = 155; aa = 245; }
+          else if (kind === 2) { rr = 56; gg = 210; bb = 255; aa = 245; }
           else { rr = 200; gg = 135; bb = 255; aa = 245; }
         } else if (contActive) {
           const age = currentMinute - ct;
-          if (age <= 12) {
-            const hot = 1.0 - age / 12.0;
+          if (age <= 25) {
+            const hot = 1.0 - age / 25.0;
             rr = 255;
             gg = Math.round(90 + 150 * hot);
             bb = Math.round(20 + 90 * hot * hot);
             aa = 238;
           } else {
-            rr = 124; gg = 45; bb = 18; aa = 168;
+            rr = 124; gg = 45; bb = 18; aa = 172;
           }
         } else if (baseActive) {
           const age = currentMinute - bt;
-          if (age <= 9) { rr = 251; gg = 113; bb = 133; aa = 200; }
-          else { rr = 225; gg = 29; bb = 72; aa = 155; }
+          if (age <= 20) { rr = 251; gg = 113; bb = 133; aa = 195; }
+          else { rr = 225; gg = 29; bb = 72; aa = 148; }
         }
 
         for (let sr = 0; sr < CANVAS_SCALE; sr++) {
           const py = r * CANVAS_SCALE + sr;
           for (let sc = 0; sc < CANVAS_SCALE; sc++) {
             const px = c * CANVAS_SCALE + sc;
-            if (manBar === 0 && !contActive && baseActive && ((px + py) % 4 === 0)) continue;
+            if (manBar === 0 && !stratBarActive && !contActive && baseActive && ((px + py) % 4 === 0)) continue;
             const pIdx = (py * CANVAS_PX + px) * 4;
             data[pIdx] = rr;
             data[pIdx + 1] = gg;
@@ -698,7 +729,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
 
     ctx.putImageData(img, 0, 0);
     layer.redrawPixels();
-  }, [optimization, manualBarrier, currentMinute, showGhostPlume]);
+  }, [optimization, benchmark, activeStrategy, manualBarrier, currentMinute, showGhostPlume]);
 
   // Render Dynamic Tactical Vectors: Sector Frame, Routes, AI Barrier Segments, Ignitions
   useEffect(() => {
@@ -724,7 +755,9 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
 
     const primaryIgn = ignitionPoints[0] ?? sector.default_ignition;
     const occupiedCoords: [number, number][] = [...ignitionPoints];
-    if (optimization) {
+    // Render RL prior barrier segments only when explicitly inspected or under manual/RL edit mode;
+    // when viewing Mission 01 strategies (pyro_break / naive / none), render the dynamic discrete crew barriers clearly.
+    if (optimization && activeStrategy === 'pyro_break' && (!benchmark || manualBarrier.some((v) => v > 0))) {
       for (const seg of optimization.segments) {
         if (seg.cells.length > 0) {
           occupiedCoords.push(seg.cells[Math.floor(seg.cells.length / 2)]);
@@ -772,7 +805,9 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
         .addTo(group);
     }
 
-    if (optimization) {
+    // Render RL prior barrier segments only when explicitly inspected or under manual/RL edit mode;
+    // when viewing Mission 01 strategies (pyro_break / naive / none), render the dynamic discrete crew barriers clearly.
+    if (optimization && activeStrategy === 'pyro_break' && (!benchmark || manualBarrier.some((v) => v > 0))) {
       const placedTags: [number, number][] = [...ignitionPoints];
       for (const seg of optimization.segments) {
         if (seg.manual || seg.cells.length === 0) continue;
@@ -830,9 +865,142 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
         }),
       }).addTo(group);
     }
-  }, [sector, ignitionPoints, optimization, routes, showRoutes, showRidges]);
 
-  const pushDeg = (windFromDeg + 180) % 360;
+    // Render Mission 01 Fog Bank, Spot-Fire Ember Arcs, Backburn Escapes, Hub & Animated Crews
+    if (benchmark) {
+      const activeStrat = benchmark.strategies[activeStrategy];
+      const stepIdx = Math.max(0, Math.min(36, Math.round(currentMinute / 10)));
+
+      if (fogOcclusion && benchmark.fog_centers[stepIdx]) {
+        const fc = benchmark.fog_centers[stepIdx];
+        const sw = cellToLatLng(sector, fc.cr + fc.ry, fc.cc - fc.rx);
+        const ne = cellToLatLng(sector, fc.cr - fc.ry, fc.cc + fc.rx);
+        L.rectangle([sw, ne], {
+          color: '#94a3b8',
+          weight: 1.4,
+          dashArray: '5 5',
+          fillColor: '#cbd5e1',
+          fillOpacity: 0.22,
+          interactive: false,
+        }).addTo(group);
+        const lblPt = cellToLatLng(sector, Math.max(2, fc.cr - fc.ry + 1), fc.cc);
+        L.marker(lblPt, {
+          interactive: false,
+          icon: L.divIcon({
+            className: 'ridge-badge-wrap',
+            html: `<span class="fog-badge">FOG BANK · OBS OCCLUDED</span>`,
+            iconSize: [0, 0],
+          }),
+        }).addTo(group);
+      }
+
+      for (const se of activeStrat.spot_fire_events) {
+        if (se.minute > currentMinute) continue;
+        const p0 = cellToLatLng(sector, se.from_rc[0], se.from_rc[1]);
+        const p1 = cellToLatLng(sector, se.to_rc[0], se.to_rc[1]);
+        L.polyline([p0, p1], {
+          color: '#fb923c',
+          weight: 2.0,
+          dashArray: '3 4',
+          opacity: 0.9,
+        })
+          .bindTooltip(`Ember jump (${se.dist_cells} cells) at T+${se.minute}m`, { sticky: true })
+          .addTo(group);
+        L.circleMarker(p1, {
+          radius: 4.5,
+          color: '#fef08a',
+          fillColor: '#f97316',
+          fillOpacity: 0.95,
+          weight: 1.2,
+        }).addTo(group);
+      }
+
+      for (const be of activeStrat.backburn_escape_events) {
+        if (be.minute > currentMinute) continue;
+        const pt = cellToLatLng(sector, be.rc[0], be.rc[1]);
+        L.circleMarker(pt, {
+          radius: 5.5,
+          color: '#f43f5e',
+          fillColor: '#a855f7',
+          fillOpacity: 0.92,
+          weight: 2,
+        })
+          .bindTooltip(`Backburn escape at T+${be.minute}m`, { direction: 'top' })
+          .addTo(group);
+      }
+
+      const hubPt = cellToLatLng(sector, activeStrat.hub_rc[0], activeStrat.hub_rc[1]);
+      L.marker(hubPt, {
+        interactive: false,
+        icon: L.divIcon({
+          className: 'ridge-badge-wrap',
+          html: `<span class="hub-badge">HUB</span>`,
+          iconSize: [0, 0],
+        }),
+      }).addTo(group);
+
+      if (activeStrategy === 'pyro_break' && benchmark.params.crew2_ridge_prestage) {
+        const rgPt = cellToLatLng(sector, activeStrat.ridge_prestage_rc[0], activeStrat.ridge_prestage_rc[1]);
+        L.marker(rgPt, {
+          interactive: false,
+          icon: L.divIcon({
+            className: 'ridge-badge-wrap',
+            html: `<span class="prestage-badge">C2 RIDGE</span>`,
+            iconSize: [0, 0],
+          }),
+        }).addTo(group);
+      }
+
+      const traceEntry =
+        activeStrat.crew_trace.find((t) => t.step === stepIdx) ??
+        (stepIdx === 0 ? activeStrat.crew_trace[0] : activeStrat.crew_trace[activeStrat.crew_trace.length - 1]);
+      if (traceEntry) {
+        for (const crw of traceEntry.crews) {
+          const cp = cellToLatLng(sector, crw.r, crw.c);
+          const tp = cellToLatLng(sector, crw.target_rc[0], crw.target_rc[1]);
+          if (Math.hypot(crw.target_rc[0] - crw.r, crw.target_rc[1] - crw.c) >= 1) {
+            L.polyline([cp, tp], {
+              color: crw.status === 'returning' ? '#f59e0b' : '#22d3ee',
+              weight: 1.5,
+              dashArray: '4 4',
+              opacity: 0.72,
+              interactive: false,
+            }).addTo(group);
+          }
+          if (fogOcclusion) {
+            L.circle(cp, {
+              radius: 200,
+              color: '#38bdf8',
+              weight: 1,
+              fillColor: '#38bdf8',
+              fillOpacity: 0.08,
+              interactive: false,
+            }).addTo(group);
+          }
+          L.marker(cp, {
+            interactive: true,
+            icon: L.divIcon({
+              className: 'truck-tag-wrap',
+              html: `<span class="crew-pin status-${crw.status}">C${crw.id}</span>`,
+              iconSize: [0, 0],
+            }),
+          })
+            .bindTooltip(
+              `Crew ${crw.id} · ${crw.status} · cargo ${crw.cargo}/${crw.capacity} · refills ${crw.refills}`,
+              { direction: 'top' }
+            )
+            .addTo(group);
+        }
+      }
+    }
+  }, [sector, ignitionPoints, optimization, benchmark, activeStrategy, fogOcclusion, currentMinute, routes, showRoutes, showRidges]);
+
+  const effectiveWindFrom =
+    windShiftStep > 0 && currentMinute >= windShiftStep * 10
+      ? (windFromDeg + windVeerDeg) % 360
+      : windFromDeg;
+  const pushDeg = (effectiveWindFrom + 180) % 360;
+  const isWindVeered = windShiftStep > 0 && currentMinute >= windShiftStep * 10;
   const paintActive = brushTool !== 'ignite' && brushTool !== 'add_fire';
 
   return (
@@ -848,7 +1016,7 @@ export const NilgirisMap: React.FC<NilgirisMapProps> = ({
                 ↑
               </span>
               <span>
-                <strong>{windSpeedKmh} km/h</strong> · {Math.round(pushDeg)}°
+                <strong>{windSpeedKmh} km/h</strong> · {Math.round(pushDeg)}°{isWindVeered ? ' (VEERED)' : ''}
               </span>
             </div>
 
